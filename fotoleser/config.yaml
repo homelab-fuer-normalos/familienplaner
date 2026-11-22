@@ -1,0 +1,13 @@
+name: Familienplaner Fotoleser
+version: "1.0.0"
+slug: familienplaner_fotoleser
+description: Liest einen fotografierten Essensplan – lokal, ohne Cloud
+url: https://github.com/homelab-fuer-normalos/familienplaner
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: services
+boot: auto
+# Gleiches Netz wie Home Assistant, hört aber nur auf 127.0.0.1 → von außen nicht erreichbar
+host_network: true

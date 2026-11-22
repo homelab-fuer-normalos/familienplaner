@@ -1,0 +1,186 @@
+# ==============================================================================
+# Familienplaner – Teil 3: Essensplan per Foto
+# Homelab für Normalos · github: siehe Videobeschreibung
+#
+# Voraussetzung:
+#   - Teil 1 (Kalender „Essensplan“ = calendar.essensplan)
+#   - App „Familienplaner Fotoleser“ läuft (liest das Foto – lokal, ohne Cloud)
+#   - Datei essensplan_foto.py im Ordner /config/familienplaner/
+#   - für den Weg per Telegram: Teil 2 (Telegram-Bot) + beim BotFather /setprivacy → Disable
+#
+# Zwei Wege:
+#   1) Telegram: Foto vom Essensplan in die Familiengruppe → Vorschau → „Übernehmen“
+#      (Datum in der Bildunterschrift, z. B. „ab 7.12.“, sonst ab nächstem Montag)
+#   2) Ohne Telegram: Foto in der Home-Assistant-App unter Medien → Ordner „essensplan“
+#      hochladen, dann Skript „Familienplaner – Essensplan aus Medien-Foto“ ausführen
+#
+# Der Import ERGÄNZT nur – vorhandene Einträge im Essensplan bleiben stehen.
+# ==============================================================================
+
+shell_command:
+  familienplaner_essensplan_foto: "python3 /config/familienplaner/essensplan_foto.py {{ befehl }} {{ arg1 }} {{ arg2 }}"
+
+script:
+  familienplaner_essensplan_eintragen:
+    alias: Familienplaner – Gerichte in den Essensplan eintragen
+    icon: mdi:silverware-fork-knife
+    mode: queued
+    fields:
+      eintraege:
+        name: Einträge
+        description: "Liste aus {datum, gericht, anleitung} (kommt vom Foto-Import)"
+    sequence:
+      # gleiches Format wie „Essen eintragen“ am Tablet: ganztägig, Titel = Gericht
+      - repeat:
+          for_each: "{{ eintraege }}"
+          sequence:
+            - action: calendar.create_event
+              target: { entity_id: calendar.essensplan }
+              data:
+                summary: "{{ repeat.item.gericht }}"
+                description: "{{ repeat.item.anleitung | default('', true) }}"
+                start_date: "{{ repeat.item.datum }}"
+                end_date: "{{ (as_datetime(repeat.item.datum) + timedelta(days=1)).strftime('%Y-%m-%d') }}"
+
+  familienplaner_essensplan_aus_medien:
+    alias: Familienplaner – Essensplan aus Medien-Foto
+    description: "Liest das neueste Foto mit „Essensplan“ im Namen aus Medien → „My media“ und trägt die Gerichte ein. Ergebnis kommt als Benachrichtigung."
+    icon: mdi:camera-image
+    mode: single
+    sequence:
+      - action: shell_command.familienplaner_essensplan_foto
+        data: { befehl: medien, arg1: "", arg2: "" }
+        response_variable: out
+      - variables:
+          erg: "{{ out.stdout | from_json }}"
+      - if: "{{ not erg.ok }}"
+        then:
+          - action: persistent_notification.create
+            data: { title: "Essensplan per Foto", message: "{{ erg.text }}", notification_id: familienplaner_essensplan }
+          - stop: Nichts erkannt
+      - action: shell_command.familienplaner_essensplan_foto
+        data: { befehl: holen, arg1: "{{ erg.id }}", arg2: "" }
+        response_variable: out2
+      - action: script.familienplaner_essensplan_eintragen
+        data:
+          eintraege: "{{ (out2.stdout | from_json).eintraege }}"
+      - action: persistent_notification.create
+        data:
+          title: "Essensplan per Foto"
+          notification_id: familienplaner_essensplan
+          message: "{{ erg.text }}\n\n✅ Eingetragen. Falsch gelesen? Am Tablet antippen und korrigieren."
+
+automation:
+  - id: familienplaner_essensplan_foto_telegram
+    alias: Familienplaner – Essensplan-Foto lesen (Telegram)
+    description: Foto in der Telegram-Gruppe → Fotoleser → Vorschau mit Übernehmen/Abbrechen
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: event
+        event_type: telegram_attachment
+    conditions:
+      - condition: template
+        value_template: "{{ (trigger.event.data.file_mime_type | default('')).startswith('image/') }}"
+    actions:
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          message: "⏳ Ich lese den Essensplan … (dauert bis zu einer halben Minute)"
+          reply_to_message_id: "{{ trigger.event.data.id }}"
+          disable_notification: true
+      - action: telegram_bot.download_file
+        data:
+          file_id: "{{ trigger.event.data.file_id }}"
+          file_name: essensplan.jpg
+      - action: shell_command.familienplaner_essensplan_foto
+        data:
+          befehl: lesen
+          arg1: "/config/telegram_bot/essensplan.jpg"
+          arg2: "{{ (trigger.event.data.text | default('', true) ~ ' ') | base64_encode }}"
+        response_variable: out
+      - variables:
+          erg: "{{ out.stdout | from_json }}"
+      - if: "{{ not erg.ok }}"
+        then:
+          - action: telegram_bot.send_message
+            data: { chat_id: "{{ trigger.event.data.chat_id }}", message: "{{ erg.text }}" }
+          - stop: Nichts erkannt
+      # Hinweis, wenn im Zeitraum schon Essen eingetragen ist
+      - action: calendar.get_events
+        target: { entity_id: calendar.essensplan }
+        data:
+          start_date_time: "{{ erg.von }} 00:00:00"
+          end_date_time: "{{ (as_datetime(erg.bis) + timedelta(days=1)).strftime('%Y-%m-%d') }} 00:00:00"
+        response_variable: vorhanden
+      - variables:
+          schon: "{{ vorhanden['calendar.essensplan'].events | count }}"
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          message: >-
+            {{ erg.text }}{% if schon | int > 0 %}
+
+            ℹ️ In diesem Zeitraum stehen schon {{ schon }} Einträge im Essensplan – die neuen kommen dazu.{% endif %}
+          inline_keyboard:
+            - [["✅ Übernehmen", "/fpi ok {{ erg.id }}"], ["❌ Abbrechen", "/fpi nein {{ erg.id }}"]]
+
+  - id: familienplaner_essensplan_foto_uebernehmen
+    alias: Familienplaner – Essensplan aus Foto übernehmen (Telegram)
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: event
+        event_type: telegram_callback
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.command in ['/fpi', '/fpix'] }}"
+    actions:
+      - variables:
+          wahl: "{{ trigger.event.data.args[0] | default('') }}"
+          vid: "{{ trigger.event.data.args[1] | default('') }}"
+      - if: "{{ trigger.event.data.command == '/fpix' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Schon erledigt.", show_alert: false }
+          - stop: Schon erledigt
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: "{{ trigger.event.data.id }}"
+          message: "{{ 'Wird eingetragen …' if wahl == 'ok' else 'Abgebrochen' }}"
+          show_alert: false
+      - if: "{{ wahl != 'ok' }}"
+        then:
+          - action: shell_command.familienplaner_essensplan_foto
+            data: { befehl: verwerfen, arg1: "", arg2: "" }
+          - action: telegram_bot.edit_replymarkup
+            data:
+              message_id: "{{ trigger.event.data.message.message_id }}"
+              chat_id: "{{ trigger.event.data.chat_id }}"
+              inline_keyboard: [[["❌ Abgebrochen – nichts eingetragen", "/fpix"]]]
+          - stop: Abgebrochen
+      - action: shell_command.familienplaner_essensplan_foto
+        data: { befehl: holen, arg1: "{{ vid }}", arg2: "" }
+        response_variable: out
+      - variables:
+          erg: "{{ out.stdout | from_json }}"
+      - if: "{{ not erg.ok }}"
+        then:
+          # Knöpfe trotzdem ersetzen, damit niemand ein zweites Mal tippt
+          - action: telegram_bot.edit_replymarkup
+            continue_on_error: true
+            data:
+              message_id: "{{ trigger.event.data.message.message_id }}"
+              chat_id: "{{ trigger.event.data.chat_id }}"
+              inline_keyboard: [[["ℹ️ Nicht mehr aktuell", "/fpix"]]]
+          - action: telegram_bot.send_message
+            data: { chat_id: "{{ trigger.event.data.chat_id }}", message: "{{ erg.text }}" }
+          - stop: Vorschlag fehlt
+      - action: script.familienplaner_essensplan_eintragen
+        data:
+          eintraege: "{{ erg.eintraege }}"
+      - action: telegram_bot.edit_replymarkup
+        data:
+          message_id: "{{ trigger.event.data.message.message_id }}"
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          inline_keyboard: [[["✅ {{ erg.eintraege | count }} Gerichte eingetragen", "/fpix"]]]

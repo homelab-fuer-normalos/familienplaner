@@ -25,11 +25,13 @@ Termine der ganzen Familie, Essensplan, Einkaufsliste und Aufgaben auf einem Wan
    `Einkaufsliste`, `Familien-To-dos`, `Aufgaben Mama`, `Aufgaben Papa`, `Aufgaben Mia`, `Aufgaben Leo`.
 4. **Schulferien (optional)** – Integration „Externer Kalender“ mit einem Ferien-Kalender (ICS-Link) für dein Bundesland, Name `Schulferien`.
    Danach in `dashboard.yaml` unter den Kalendern (bei `calendar.essensplan`) einen Eintrag `calendar.schulferien` ergänzen – fehlt der Kalender, aber der Eintrag steht drin, zeigt die Termine-Karte nur einen Fehler.
-5. **Pakete und Farbschema einschalten** – in `configuration.yaml` ergänzen (falls noch nicht vorhanden):
+5. **Pakete und Farbschema einschalten** – in `configuration.yaml` ganz unten ergänzen:
    ```yaml
    homeassistant:
      packages: !include_dir_named packages
-
+   ```
+   Für das Farbschema muss dort außerdem `frontend:` mit `themes: !include_dir_merge_named themes` stehen. Bei einem frischen Home Assistant ist das **schon drin** – dann nicht noch einmal einfügen (jeder Abschnitt wie `frontend:` darf nur einmal vorkommen). Fehlt es bei dir, ebenfalls unten ergänzen:
+   ```yaml
    frontend:
      themes: !include_dir_merge_named themes
    ```
@@ -115,8 +117,43 @@ Ohne Telegram geht es auch – mit der kostenlosen **Home-Assistant-App** (iPhon
    - **eigenes VPN** (z. B. WireGuard) – kostenlos, alles bleibt bei dir.
    - **Home Assistant Cloud** (ab Dezember 2026 umbenannt in „Home Assistant Link“) – kostet Geld, dafür ohne Router-Einstellungen; laut Anbieter Ende-zu-Ende-verschlüsselt, das Geld unterstützt die Entwicklung von Home Assistant.
 
+# Teil 3: Essensplan per Foto
+
+Essensplan fotografieren → Home Assistant liest ihn → die Gerichte stehen im Kalender „Essensplan“ (mit Zubereitung, falls auf dem Plan). Gelesen wird **bei dir zu Hause** mit Tesseract – kein Cloud-Dienst, keine KI im Internet.
+
+| Datei | Wofür |
+|---|---|
+| `fotoleser/` | die App „Familienplaner Fotoleser“ (liest das Foto) |
+| `familienplaner/essensplan_foto.py` | schickt das Foto an den Fotoleser und rechnet die Daten aus |
+| `packages/familienplaner_essensplan.yaml` | Abläufe: Foto per Telegram oder aus „Medien“ |
+| `vorlage/` | Essensplan-Vorlagen zum Ausdrucken (1 und 2 Wochen) |
+
+**Was der Fotoleser versteht:** gedruckt, getippt oder Screenshot – **keine Handschrift**. Wochentage am Zeilenanfang (`Montag …` oder `Mo …`). Entweder eine Tabelle mit Spalte **„Gericht“** (oder „Essen“), optional „Zubereitung“ / „Kurzanleitung“ / „Rezept“ – oder eine einfache Liste `Montag: Spaghetti`. Zwei Wochen untereinander gehen auch (jede mit eigener Überschrift „Gericht“). Am sichersten: eine der Vorlagen.
+**Startdatum:** Schreib „ab 7.12.“ in die Bildunterschrift (bzw. in den Dateinamen). Ohne Datum gilt: heute, wenn Montag ist – sonst der nächste Montag. Der Import **ergänzt** nur, vorhandene Einträge bleiben.
+
+## Einrichten
+1. **App installieren** (Home Assistant OS): Einstellungen → **Apps** → Knopf **„App installieren“** (unten rechts) → im App-Store Menü **⋮** oben rechts → **„Repositorys“** → **„Hinzufügen“** → Adresse dieses Repos einfügen: `https://github.com/homelab-fuer-normalos/familienplaner` → **„Hinzufügen“**.
+   Zurück im App-Store „Fotoleser“ suchen (steht unter „Familienplaner (Homelab für Normalos)“) → öffnen → **„Installieren“** (wird auf deinem Gerät gebaut, dauert ein bis ein paar Minuten) → **„Starten“**. „Beim Systemstart starten“ ist schon an.
+   *Home Assistant als Docker-Container?* Dann statt der App: `docker build -t familienplaner-fotoleser fotoleser/` und `docker run -d --name fotoleser --restart unless-stopped --network host familienplaner-fotoleser`.
+2. **Datei kopieren** – `essensplan_foto.py` in den Ordner `familienplaner` (gibt es schon, falls du in Teil 2 Drucken eingerichtet hast; sonst anlegen).
+3. **Paket** – `packages/familienplaner_essensplan.yaml` in den Ordner `packages`, Home Assistant **neu starten**.
+
+### Weg 1: per Telegram (braucht Teil 2)
+4. Beim `@BotFather`: `/setprivacy` → deinen Bot wählen → **Disable**. Sonst bekommt der Bot Fotos aus der Gruppe gar nicht mit (Befehle wie `/liste` schon – deshalb ging Teil 2 ohne).
+5. Den Bot danach **aus der Gruppe entfernen und neu hinzufügen** – erst dann gilt die Einstellung (so steht es bei Telegram: core.telegram.org/bots/features).
+6. Foto vom Essensplan in die Gruppe schicken, z. B. mit Text `ab 7.12.` → nach bis zu einer halben Minute kommt die Vorschau → **„✅ Übernehmen“**.
+   Datenschutz wie in Teil 2: Das Foto liegt dann auch bei Telegram.
+
+### Weg 2: ohne Telegram (Home-Assistant-App)
+4. Foto so benennen, dass der Name mit **„Essensplan“** beginnt – am besten gleich mit Startdatum, z. B. `Essensplan ab 7.12.jpg`.
+5. In Home Assistant (Browser oder App): **Medien** → **„My media“** → **„Verwalten“** (oben rechts) → **„Medien hinzufügen“** → Foto auswählen.
+6. Einstellungen → Automationen & Szenen → Reiter **Skripte** → bei **„Familienplaner – Essensplan aus Medien-Foto“** auf **⋮** → **„Ausführen“**. Nach etwa einer halben Minute steht das Ergebnis unter **Benachrichtigungen** (Glocke links unten).
+   Gelesen wird immer das **neueste** Foto mit „Essensplan“ im Namen.
+
+**Falsch gelesen?** Am Tablet auf der Seite „Essen“ das Gericht antippen und korrigieren. Bei ⚠️ war der Fotoleser unsicher.
+
 ## Weiter geht's
-- Teil 3: Essensplan fotografieren → landet im Kalender
+- Ideen und Fragen gern in die Kommentare unter den Videos.
 
 ## Lizenz
 MIT – siehe `LICENSE`. Nutzung auf eigene Verantwortung.
