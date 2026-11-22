@@ -66,8 +66,56 @@ Danach speichern bzw. Home Assistant neu starten (Paket). Tipp: vorher eine Kopi
 Wenn zwei Tablets gleichzeitig benutzt werden, braucht jedes eigene Eingabefelder – sonst tippt man im Flur und in der Küche ändert sich das Feld mit.
 Dafür `packages/familienplaner_tablet2.yaml` zusätzlich kopieren und `dashboard_tablet2.yaml` als zweites Dashboard mit der Adresse `familienplaner-tablet2` anlegen. Kalender und Listen sind auf beiden Tablets dieselben.
 
+# Teil 2: Listen aufs Handy – per Telegram oder per App
+
+Die Einkaufsliste (und die Aufgaben) aufs Handy schicken, dort abhaken, neue Einträge per Nachricht hinzufügen – und optional ausdrucken. Wer Teil 1 eingerichtet hat, muss das Dashboard **nicht** neu einfügen: Die Knöpfe „Drucken“ und „Telegram“ sind schon drin und erscheinen von selbst, sobald das passende Paket installiert ist.
+
+| Datei | Wofür |
+|---|---|
+| `packages/familienplaner_telegram.yaml` | Liste per Telegram senden, abhaken per Antippen, Befehle `/e`, `/liste`, `/aufgaben`, `/familie` |
+| `packages/familienplaner_drucken.yaml` + `familienplaner/drucken.py` | Liste ausdrucken (freiwillig, nur mit **Netzwerkdrucker**) |
+
+> **Namen anpassen:** Wie in Teil 1 stehen auch in diesen beiden Paketen die Beispielnamen (Mama, Papa, Mia, Leo – bei den Aufgaben-Listen). Per Suchen & Ersetzen genauso ändern wie in `familienplaner.yaml` (groß **und** klein: Mia → Anna, mia → anna). Eine Person weggelassen? Dann in der Zeile mit `todo.aufgaben_…` ihren Eintrag samt Komma löschen (in `familienplaner_telegram.yaml` an zwei Stellen: die Zeile mit `'todo.aufgaben_mama': ['Mama', '3']` … und die Zeile `listen: {…}`).
+
+> **Ehrlich zum Datenschutz:** Chats mit Telegram-Bots sind **nicht** Ende-zu-Ende-verschlüsselt. Was auf der Liste steht, liegt also auch auf den Servern von Telegram. Wer das nicht möchte: weiter unten „Die private Variante: Home-Assistant-App“.
+
+## Telegram einrichten
+1. **Bot anlegen** – in Telegram den Chat mit `@BotFather` öffnen, `/newbot` senden, Namen vergeben. Am Ende bekommst du ein **Token** (geheim halten wie ein Passwort).
+2. **Familiengruppe** – in Telegram eine Gruppe anlegen (z. B. „Familie“), alle Familienmitglieder und den Bot hinzufügen. Der Bot braucht **keine** Administrator-Rechte. Einmal eine beliebige Nachricht in die Gruppe schreiben.
+3. **Integration** – Einstellungen → Geräte & Dienste → Integration hinzufügen → „Telegram bot“.
+   Plattform: **Polling** auswählen (die Voreinstellung „Broadcast“ kann nur senden, dann geht Abhaken nicht). Token einfügen.
+4. **Gruppe erlauben** – bei der Integration „Zulässige Chat-ID hinzufügen“. Das Feld „Chat-ID“ füllt Home Assistant selbst aus („Letzter Chat: …“) – prüfen, dass es die Gruppe ist, dann bestätigen.
+   Wichtig: die **Gruppe** erlauben, nicht nur dich selbst – sonst kommen Befehle aus der Gruppe zwar an, aber die Antwort scheitert.
+5. **Paket** – `packages/familienplaner_telegram.yaml` in den Ordner `packages` kopieren, Home Assistant **neu starten**.
+6. **Befehls-Menü (optional, aber bequem)** – beim `@BotFather`: `/setcommands` → deinen Bot wählen → diesen Text senden:
+   ```
+   liste - Einkaufsliste anzeigen
+   e - Etwas auf die Einkaufsliste setzen
+   aufgaben - Aufgaben anzeigen
+   familie - Familien-To-dos anzeigen
+   ```
+   Danach erscheint in der Gruppe nach dem Tippen von `/` ein Menü.
+
+**Benutzen:** Knopf „Telegram“ am Tablet (Seite Essen oder Aufgaben) → Liste kommt in die Gruppe. Eintrag antippen = abgehakt, auch am Tablet. `/e Milch, Eier, Brot` setzt drei Dinge auf die Einkaufsliste.
+
+## Drucken (freiwillig)
+Geht nur mit einem Drucker im Netzwerk (WLAN/LAN, „AirPrint“ oder „IPP Everywhere“) – ein reiner USB-Drucker geht nicht.
+1. Ordner `familienplaner` im Konfigurationsordner anlegen, `drucken.py` hineinkopieren.
+2. `packages/familienplaner_drucken.yaml` in `packages` kopieren und bei `drucker:` die IP-Adresse des Druckers eintragen (steht im Router oder im Drucker-Menü unter Netzwerk/WLAN).
+   Zum Ausprobieren ohne Papier: `drucker: "vorschau"` – dann landet ein Bild der Seite im Ordner `familienplaner`.
+3. Home Assistant **neu starten**. Knopf „Drucken“ am Tablet.
+
+## Die private Variante: Home-Assistant-App
+Ohne Telegram geht es auch – mit der kostenlosen **Home-Assistant-App** (iPhone und Android). Die Daten bleiben dann bei dir zu Hause.
+1. App installieren, mit deinem Home Assistant verbinden.
+2. Im Menü links **„To-do-Listen“** öffnen, oben die Liste auswählen → **Einkaufsliste mit dem Listen-Symbol**. Abhaken und Hinzufügen gilt sofort auch am Tablet.
+   Achtung: Es gibt dort **zwei** „Einkaufslisten“. Die mit dem **Einkaufswagen** bringt Home Assistant von Haus aus mit – die hat mit dem Familienplaner nichts zu tun. Wer sie nicht braucht, kann sie löschen: Einstellungen → Geräte & Dienste → „Einkaufsliste“ → beim Eintrag „Shopping list“ auf ⋮ → „Löschen“ (was darauf steht, ist dann weg).
+   (Das Tablet-Dashboard selbst ist für große Bildschirme gebaut – auf dem Handy lieber die To-do-Listen nehmen.)
+3. **Unterwegs** (im Supermarkt) braucht die App einen Weg nach Hause:
+   - **eigenes VPN** (z. B. WireGuard) – kostenlos, alles bleibt bei dir.
+   - **Home Assistant Cloud** (ab Dezember 2026 umbenannt in „Home Assistant Link“) – kostet Geld, dafür ohne Router-Einstellungen; laut Anbieter Ende-zu-Ende-verschlüsselt, das Geld unterstützt die Entwicklung von Home Assistant.
+
 ## Weiter geht's
-- Teil 2: Einkaufsliste per Telegram-Bot aufs Handy
 - Teil 3: Essensplan fotografieren → landet im Kalender
 
 ## Lizenz

@@ -1,0 +1,63 @@
+# ==============================================================================
+# Familienplaner – Teil 2: Listen drucken (freiwillig)
+# Homelab für Normalos · github: siehe Videobeschreibung
+#
+# Braucht einen NETZWERKDRUCKER (WLAN/LAN, „AirPrint“ oder „IPP Everywhere“).
+# USB-Drucker ohne Netzwerk gehen nicht.
+#
+# 1) Datei drucken.py in den Ordner /config/familienplaner/ legen
+# 2) Unten bei „drucker:“ die IP-Adresse deines Druckers eintragen
+#    (steht im Router oder im Drucker-Menü unter Netzwerk/WLAN)
+#    Zum Ausprobieren ohne Papier: drucker: vorschau
+# ==============================================================================
+
+shell_command:
+  familienplaner_drucken: "python3 /config/familienplaner/drucken.py {{ drucker }} {{ daten }}"
+
+script:
+  familienplaner_liste_drucken:
+    alias: Familienplaner – Liste drucken
+    icon: mdi:printer
+    mode: single
+    fields:
+      liste:
+        name: Liste
+        description: "einkauf, familie oder aufgaben"
+        default: einkauf
+        selector:
+          select:
+            options: [einkauf, familie, aufgaben]
+      status:
+        name: Statusfeld (optional)
+        description: "Leer = input_text.familienplaner_status (zweites Tablet: input_text.familienplaner2_status)"
+    sequence:
+      - variables:
+          # ↓↓↓ HIER die IP-Adresse deines Druckers eintragen ↓↓↓
+          drucker: "192.168.178.50"
+          quellen: >
+            {% if liste == 'aufgaben' %}{{ {'todo.aufgaben_mama': 'Mama', 'todo.aufgaben_papa': 'Papa', 'todo.aufgaben_mia': 'Mia', 'todo.aufgaben_leo': 'Leo'} }}
+            {%- elif liste == 'familie' %}{{ {'todo.familien_to_dos': 'Familien-To-dos'} }}
+            {%- else %}{{ {'todo.einkaufsliste': 'Einkaufsliste'} }}{% endif %}
+          titel: "{{ {'aufgaben': 'Aufgaben', 'familie': 'Familien-To-dos'}.get(liste, 'Einkaufsliste') }}"
+      - action: input_text.set_value
+        target: { entity_id: "{{ status | default('input_text.familienplaner_status', true) }}" }
+        data: { value: "⏳ {{ titel }} wird gedruckt …" }
+      - action: todo.get_items
+        target: { entity_id: "{{ quellen.keys() | list }}" }
+        data: { status: needs_action }
+        response_variable: r
+      - variables:
+          daten: >
+            {% set ns = namespace(l=[]) %}
+            {%- for e, n in quellen.items() %}
+            {%- set ns.l = ns.l + [{'name': n, 'items': r[e]['items'] | map(attribute='summary') | list}] %}
+            {%- endfor %}
+            {{- {'titel': titel, 'listen': ns.l} | to_json | base64_encode }}
+      - action: shell_command.familienplaner_drucken
+        data:
+          drucker: "{{ drucker }}"
+          daten: "{{ daten }}"
+        response_variable: out
+      - action: input_text.set_value
+        target: { entity_id: "{{ status | default('input_text.familienplaner_status', true) }}" }
+        data: { value: "{{ (out.stdout | default('⚠️ Keine Antwort vom Druck-Skript') | trim)[:250] }}" }

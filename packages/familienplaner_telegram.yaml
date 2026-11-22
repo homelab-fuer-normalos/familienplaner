@@ -1,0 +1,210 @@
+# ==============================================================================
+# Familienplaner – Teil 2: Einkaufsliste & Aufgaben per Telegram
+# Homelab für Normalos · github: siehe Videobeschreibung
+#
+# Voraussetzung: Teil 1 (Listen) + Integration „Telegram bot“ mit mindestens
+# einem erlaubten Chat (z. B. eure Familiengruppe).
+#
+# Was dieses Paket kann:
+#   - Liste per Telegram schicken (Knopf am Tablet oder Befehl /liste, /aufgaben)
+#   - Einträge in Telegram antippen = abhaken (gilt auch am Tablet)
+#   - /e Milch, Eier, Brot  → landet auf der Einkaufsliste
+#
+# Datenschutz: Telegram-Chats mit Bots sind NICHT Ende-zu-Ende-verschlüsselt.
+# Die Einträge liegen also auch auf den Servern von Telegram.
+# ==============================================================================
+
+script:
+  familienplaner_liste_senden:
+    alias: Familienplaner – Liste per Telegram senden
+    icon: mdi:send
+    mode: queued
+    max: 5
+    fields:
+      liste:
+        name: Liste
+        description: "einkauf, familie oder aufgaben"
+        default: einkauf
+        selector:
+          select:
+            options: [einkauf, familie, aufgaben]
+      chat_id:
+        name: Chat (optional)
+        description: "Leer = an alle erlaubten Chats des Bots"
+      status:
+        name: Statusfeld (optional)
+        description: "Leer = input_text.familienplaner_status (zweites Tablet: input_text.familienplaner2_status)"
+    sequence:
+      - variables:
+          # Kürzel (1–6) statt Namen: Telegram erlaubt nur 64 Zeichen pro Knopf
+          quellen: >
+            {% if liste == 'aufgaben' %}{{ {'todo.aufgaben_mama': ['Mama', '3'], 'todo.aufgaben_papa': ['Papa', '4'], 'todo.aufgaben_mia': ['Mia', '5'], 'todo.aufgaben_leo': ['Leo', '6']} }}
+            {%- elif liste == 'familie' %}{{ {'todo.familien_to_dos': ['Familien-To-dos', '2']} }}
+            {%- else %}{{ {'todo.einkaufsliste': ['Einkaufsliste', '1']} }}{% endif %}
+          titel: "{{ {'aufgaben': '📋 Aufgaben', 'familie': '🏠 Familien-To-dos'}.get(liste, '🛒 Einkaufsliste') }}"
+      - action: todo.get_items
+        target: { entity_id: "{{ quellen.keys() | list }}" }
+        data: { status: needs_action }
+        response_variable: r
+      - variables:
+          knoepfe: >
+            {% set ns = namespace(k=[]) %}
+            {%- for e, q in quellen.items() %}
+            {%- set items = r[e]['items'] %}
+            {%- if quellen | count > 1 %}{% set ns.k = ns.k + [[['— ' ~ q[0] ~ (' (nichts offen)' if not items else '') ~ ' —', '/fpx']]] %}{% endif %}
+            {%- for i in items %}{% set ns.k = ns.k + [[['☐ ' ~ i.summary[:45], '/fph ' ~ q[1] ~ ' ' ~ i.uid]]] %}{% endfor %}
+            {%- endfor %}
+            {%- if ns.k | count == 0 %}{% set ns.k = [[['(nichts offen)', '/fpx']]] %}{% endif %}
+            {{- ns.k | to_json }}
+          nachricht: "{{ titel }} ({{ now().strftime('%d.%m. %H:%M') }})\nAntippen = abhaken (gilt auch am Tablet)"
+          empfaenger: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list }}"
+      # Aufruf aus einem Chat (/liste): nur dorthin antworten
+      - if: "{{ chat_id | default('') | string | length > 0 }}"
+        then:
+          - action: telegram_bot.send_message
+            data:
+              chat_id: "{{ chat_id }}"
+              message: "{{ nachricht }}"
+              inline_keyboard: "{{ knoepfe }}"
+          - stop: In den Chat gesendet
+      - if: "{{ empfaenger | count == 0 }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status | default('input_text.familienplaner_status', true) }}" }
+            data: { value: "⚠️ Telegram: im Bot ist noch kein Chat erlaubt." }
+          - stop: Kein Telegram-Chat
+      - action: telegram_bot.send_message
+        data:
+          entity_id: "{{ empfaenger }}"
+          message: "{{ nachricht }}"
+          inline_keyboard: "{{ knoepfe }}"
+      - action: input_text.set_value
+        target: { entity_id: "{{ status | default('input_text.familienplaner_status', true) }}" }
+        data: { value: "✅ {{ titel[2:] }} per Telegram gesendet." }
+
+automation:
+  - id: familienplaner_telegram_abhaken
+    alias: Familienplaner – Telegram-Liste abhaken
+    description: Knopf in der Telegram-Liste antippen = Eintrag ab-/aufhaken, Knopf aktualisieren.
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: event
+        event_type: telegram_callback
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.command in ['/fph', '/fpx'] }}"
+    actions:
+      - if: "{{ trigger.event.data.command == '/fpx' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Bitte einen Eintrag antippen.", show_alert: false }
+          - stop: Überschrift angetippt
+      - variables:
+          listen: {'1': 'todo.einkaufsliste', '2': 'todo.familien_to_dos', '3': 'todo.aufgaben_mama', '4': 'todo.aufgaben_papa', '5': 'todo.aufgaben_mia', '6': 'todo.aufgaben_leo'}
+          liste: "{{ listen.get(trigger.event.data.args[0] | default(''), '') }}"
+          uid: "{{ trigger.event.data.args[1] | default('') }}"
+      - if: "{{ liste == '' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Unbekannte Liste.", show_alert: false }
+          - stop: Unbekannte Liste
+      - action: todo.get_items
+        target: { entity_id: "{{ liste }}" }
+        data: { status: [needs_action, completed] }
+        response_variable: r
+      - variables:
+          eintrag: "{{ (r[liste]['items'] | selectattr('uid', 'eq', uid) | list + [none]) | first }}"
+      - if: "{{ eintrag is none }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Diesen Eintrag gibt es nicht mehr.", show_alert: false }
+          - stop: Eintrag fehlt
+      - variables:
+          neu: "{{ 'needs_action' if eintrag.status == 'completed' else 'completed' }}"
+      - action: todo.update_item
+        target: { entity_id: "{{ liste }}" }
+        data: { item: "{{ uid }}", status: "{{ neu }}" }
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: "{{ trigger.event.data.id }}"
+          message: "{{ ('✅ ' if neu == 'completed' else '↩️ ') ~ eintrag.summary }}"
+          show_alert: false
+      # Nur den angetippten Knopf umschalten, die anderen bleiben
+      - variables:
+          knoepfe: >
+            {% set ns = namespace(k=[]) %}
+            {%- for row in trigger.event.data.message.reply_markup.inline_keyboard %}
+            {%- set nr = namespace(r=[]) %}
+            {%- for b in row %}
+            {%- set txt = b.text %}
+            {%- if b.callback_data == trigger.event.data.data %}
+            {%- set txt = ('✅ ' if neu == 'completed' else '☐ ') ~ b.text[2:] %}
+            {%- endif %}
+            {%- set nr.r = nr.r + [[txt, b.callback_data]] %}
+            {%- endfor %}
+            {%- set ns.k = ns.k + [nr.r] %}
+            {%- endfor %}
+            {{- ns.k | to_json }}
+      - action: telegram_bot.edit_replymarkup
+        data:
+          message_id: "{{ trigger.event.data.message.message_id }}"
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          inline_keyboard: "{{ knoepfe }}"
+
+  - id: familienplaner_telegram_befehle
+    alias: Familienplaner – Telegram-Befehle /e, /liste, /aufgaben
+    description: "/e Milch, Eier, Brot (Komma trennt) · /liste = Einkaufsliste schicken · /aufgaben · /familie"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: event
+        event_type: telegram_command
+      # Kopierter Befehl (z. B. aus einer Beschreibung) kommt oft als normaler Text an
+      - trigger: event
+        event_type: telegram_text
+    variables:
+      woerter: >
+        {{ ([trigger.event.data.command] + (trigger.event.data.args | default([])))
+           if trigger.event.event_type == 'telegram_command'
+           else (trigger.event.data.text | default('') | string).split() }}
+      # In Gruppen hängt Telegram oft @NameDesBots an den Befehl
+      befehl: "{{ ((woerter | first) if woerter else '').split('@')[0] | lower }}"
+      argumente: "{{ woerter[1:] }}"
+    conditions:
+      - condition: template
+        value_template: "{{ befehl in ['/e', '/liste', '/aufgaben', '/familie'] }}"
+    actions:
+      - if: "{{ befehl != '/e' }}"
+        then:
+          - action: script.familienplaner_liste_senden
+            data:
+              liste: "{{ {'/aufgaben': 'aufgaben', '/familie': 'familie'}.get(befehl, 'einkauf') }}"
+              chat_id: "{{ trigger.event.data.chat_id }}"
+          - stop: Liste geschickt
+      - variables:
+          neu: >
+            {% set ns = namespace(l=[]) %}
+            {%- for x in (argumente | join(' ')).split(',') %}
+            {%- if x | trim | length > 0 %}{% set ns.l = ns.l + [(x | trim)[:80]] %}{% endif %}{% endfor %}
+            {{- ns.l }}
+      - if: "{{ neu | count == 0 }}"
+        then:
+          - action: telegram_bot.send_message
+            data:
+              chat_id: "{{ trigger.event.data.chat_id }}"
+              message: "So geht's: /e Milch, Eier, Brot  (Komma trennt die Einträge)"
+              reply_to_message_id: "{{ trigger.event.data.id }}"
+          - stop: Nichts angegeben
+      - repeat:
+          for_each: "{{ neu }}"
+          sequence:
+            - action: todo.add_item
+              target: { entity_id: todo.einkaufsliste }
+              data: { item: "{{ repeat.item }}" }
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          message: "🛒 Auf der Einkaufsliste: {{ neu | join(', ') }}"
+          reply_to_message_id: "{{ trigger.event.data.id }}"
+          disable_notification: true
