@@ -45,11 +45,15 @@ views:
 
       {% set fs = state_attr('calendar.schulferien','start_time') %}{% set fm = (state_attr('calendar.schulferien','message') or '') | regex_replace(' \d{4}', '') | trim %}<ha-icon icon="mdi:beach" style="color:#FFD54F"></ha-icon> {% if is_state('calendar.schulferien','on') %}**{{ fm }}** – bis {{ as_datetime(state_attr('calendar.schulferien','end_time')).strftime('%d.%m.') }}{% elif fs %}**{{ fm }}** {{ tage(as_datetime(fs).date()) }}{% else %}Keine Ferien geplant{% endif %}
 
+      {% set ms = state_attr('calendar.muell','start_time') %}<ha-icon icon="mdi:trash-can" style="color:#A1887F"></ha-icon> {% if ms %}**{{ (state_attr('calendar.muell','message') or '') | trim }}** {{ tage(as_datetime(ms).date()) }}{% else %}Keine Abholung geplant{% endif %}
+
       {% set es = state_attr('calendar.essensplan','start_time') %}<ha-icon icon="mdi:silverware-fork-knife" style="color:#81C784"></ha-icon> {% if es and as_datetime(es).date() == heute %}Heute: **{{ (state_attr('calendar.essensplan','message') or '') | trim }}**{% elif es %}{{ state_attr('calendar.essensplan','message') }} {{ tage(as_datetime(es).date()) }}{% else %}Noch kein Essen geplant{% endif %}
+
+      {% set gs = state_attr('calendar.geburtstage','start_time') %}<ha-icon icon="mdi:cake-variant" style="color:#FF8A80"></ha-icon> {% if gs %}**{{ (state_attr('calendar.geburtstage','message') or '') | trim }}** {{ tage(as_datetime(gs).date()) }}{% else %}Keine Geburtstage eingetragen{% endif %}
     card_mod:
       style:
         .: 'ha-card { padding: 4px 12px; height: 100%; box-sizing: border-box; }'
-        ha-markdown$: 'p { font-size: 17px !important; margin: 8px 0 !important; line-height: 1.3; } ha-icon { --mdc-icon-size: 26px; margin-right: 10px; vertical-align: -6px; } p:nth-of-type(1) ha-icon { color: #4FB3A9; } p:nth-of-type(2) ha-icon { color: #FFD54F; } p:nth-of-type(3) ha-icon { color: #A1887F; } p:nth-of-type(4) ha-icon { color: #81C784; }'
+        ha-markdown$: 'p { font-size: 17px !important; margin: 8px 0 !important; line-height: 1.3; } ha-icon { --mdc-icon-size: 26px; margin-right: 10px; vertical-align: -6px; } p:nth-of-type(1) ha-icon { color: #4FB3A9; } p:nth-of-type(2) ha-icon { color: #FFD54F; } p:nth-of-type(3) ha-icon { color: #A1887F; } p:nth-of-type(4) ha-icon { color: #81C784; } p:nth-of-type(5) ha-icon { color: #FF8A80; }'
     view_layout:
       grid-area: glance
   - type: custom:calendar-card-pro
@@ -80,6 +84,18 @@ views:
       color: var(--primary-text-color)
       accent_color: '#81C784'
       label: mdi:silverware-fork-knife
+    - entity: calendar.schulferien
+      color: var(--primary-text-color)
+      accent_color: '#FFD54F'
+      label: mdi:beach
+    - entity: calendar.muell
+      color: var(--primary-text-color)
+      accent_color: '#A1887F'
+      label: mdi:trash-can
+    - entity: calendar.geburtstage
+      color: var(--primary-text-color)
+      accent_color: '#FF8A80'
+      label: mdi:cake-variant
     days_to_show: 14
     show_empty_days: false
     empty_day_text: –
@@ -197,6 +213,15 @@ views:
     - entity: calendar.essensplan
       name: Essen
       color: '#81C784'
+    - entity: calendar.schulferien
+      name: Ferien
+      color: '#FFD54F'
+    - entity: calendar.muell
+      name: Müll
+      color: '#A1887F'
+    - entity: calendar.geburtstage
+      name: Geburtstage
+      color: '#FF8A80'
     days: 7
     startingDay: today
     locale: de
@@ -639,6 +664,18 @@ views:
       color: var(--primary-text-color)
       accent_color: '#81C784'
       label: mdi:silverware-fork-knife
+    - entity: calendar.schulferien
+      color: var(--primary-text-color)
+      accent_color: '#FFD54F'
+      label: mdi:beach
+    - entity: calendar.muell
+      color: var(--primary-text-color)
+      accent_color: '#A1887F'
+      label: mdi:trash-can
+    - entity: calendar.geburtstage
+      color: var(--primary-text-color)
+      accent_color: '#FF8A80'
+      label: mdi:cake-variant
     days_to_show: 14
     show_empty_days: false
     empty_day_text: –
@@ -723,6 +760,9 @@ views:
     - calendar.mia
     - calendar.leo
     - calendar.essensplan
+    - calendar.schulferien
+    - calendar.muell
+    - calendar.geburtstage
     view_layout:
       grid-area: main
     card_mod:

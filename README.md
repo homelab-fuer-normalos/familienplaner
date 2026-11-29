@@ -11,7 +11,7 @@ Termine der ganzen Familie, Essensplan, Einkaufsliste und Aufgaben auf einem Wan
 |---|---|
 | `packages/familienplaner.yaml` | Eingabefelder und Abläufe („Termin speichern“, „Essen eintragen“) |
 | `themes/familienplaner.yaml` | Farbschema |
-| `dashboard.yaml` | das Dashboard (6 Seiten: Heute, Woche, Monat, Aufgaben, Essen, Eintragen) |
+| `dashboard.yaml` | das Dashboard (6 Seiten: Heute, Woche, Monat, Aufgaben, Essen, Eintragen; ab Teil 4 mit Ferien, Müll, Geburtstagen) |
 | `packages/familienplaner_tablet2.yaml` + `dashboard_tablet2.yaml` | nur für ein **zweites Tablet** (eigene Eingabefelder) |
 
 ## Schritt für Schritt
@@ -23,8 +23,8 @@ Termine der ganzen Familie, Essensplan, Einkaufsliste und Aufgaben auf einem Wan
    `Familie`, `Mama`, `Papa`, `Mia`, `Leo`, `Essensplan`.
 3. **Listen anlegen** – gleiche Stelle, Integration „Lokales To-do“:
    `Einkaufsliste`, `Familien-To-dos`, `Aufgaben Mama`, `Aufgaben Papa`, `Aufgaben Mia`, `Aufgaben Leo`.
-4. **Schulferien (optional)** – Integration „Externer Kalender“ mit einem Ferien-Kalender (ICS-Link) für dein Bundesland, Name `Schulferien`.
-   Danach in `dashboard.yaml` unter den Kalendern (bei `calendar.essensplan`) einen Eintrag `calendar.schulferien` ergänzen – fehlt der Kalender, aber der Eintrag steht drin, zeigt die Termine-Karte nur einen Fehler.
+4. **Schulferien (optional)** – Integration „Externer Kalender“ mit einem Ferien-Kalender (ICS-Link) für dein Bundesland, Kalendername `Schulferien` – Details siehe Teil 4 unten.
+   Ohne diesen Kalender zeigt nur die Monatsansicht einen Hinweis „Termine konnten nicht abgerufen werden“ – dort dann die Zeile `calendar.schulferien` löschen.
 5. **Pakete und Farbschema einschalten** – in `configuration.yaml` ganz unten ergänzen:
    ```yaml
    homeassistant:
@@ -152,7 +152,99 @@ Essensplan fotografieren → Home Assistant liest ihn → die Gerichte stehen im
 
 **Falsch gelesen?** Am Tablet auf der Seite „Essen“ das Gericht antippen und korrigieren. Bei ⚠️ war der Fotoleser unsicher.
 
+# Teil 4: Andere Kalender einbinden – Apple, Google, Müll, Ferien, Geburtstage
+
+Entstanden aus euren Kommentaren – danke! Ziel: Termine, die schon im iPhone- oder Google-Kalender stehen, landen automatisch auf dem Tablet, dazu Müllabfuhr, Schulferien und Geburtstage.
+
+> Getestet mit Home Assistant 2026.11, Calendar Card Pro 6.1.1, Waste Collection Schedule 2.36.0.
+
+**Was geht wohin?**
+
+| Kalender | Am Tablet sehen | Am Tablet neu eintragen | Ändern/Löschen am Tablet |
+|---|---|---|---|
+| Lokal (Teil 1) | ✅ | ✅ | ✅ |
+| Apple/iCloud (CalDAV) | ✅ | ✅ | ❌ (am iPhone) |
+| Google – offizielle Integration | ✅ | ✅ | nur Löschen |
+| Google – geheime iCal-Adresse | ✅ | ❌ | ❌ |
+| Müll, Ferien, Geburtstage | ✅ | – | – |
+
+Home Assistant gleicht externe Kalender regelmäßig ab – ein neuer Termin am Handy kann ein paar Minuten brauchen, bis er am Tablet steht.
+
+## Apple / iCloud
+1. Auf **account.apple.com** ein **app-spezifisches Passwort** erstellen (Anleitung von Apple: https://support.apple.com/de-de/102654). Braucht Zwei-Faktor-Schutz für den Apple Account.
+2. Home Assistant: Einstellungen → Geräte & Dienste → Integration hinzufügen → **„CalDAV“**.
+   URL `https://caldav.icloud.com`, Benutzername = deine Apple-ID (E-Mail), Passwort = das app-spezifische Passwort.
+3. CalDAV holt **alle** iCloud-Kalender und auch die **Erinnerungen**. Was du nicht brauchst, abschalten: bei CalDAV auf „… Entitäten“ → Eintrag → Zahnrad → Schalter **„Aktiviert“** aus → „Aktualisieren“.
+4. Tipp: Den Eintrag (heißt wie deine E-Mail) über ⋮ → „Umbenennen“ z. B. in „iCloud“ umbenennen.
+
+## Google – zwei Wege
+**Weg 1: nur anzeigen (5 Minuten)**
+1. Google Kalender am Computer → Einstellungen → links den Kalender anklicken → **„Kalender integrieren“** → Link unter **„Privatadresse im iCal-Format“** kopieren (Hilfe: https://support.google.com/calendar/answer/37648).
+2. Home Assistant: Integration **„Externer Kalender“** → Kalendername z. B. `Google Familie`, Link unter „Kalender-URL“ einfügen.
+   Den Link wie ein Passwort behandeln. Weitergegeben? In Google auf „Zurücksetzen“.
+
+**Weg 2: offizielle Integration (am Tablet eintragen)**
+1. Google Cloud Console: Projekt anlegen, „Google Calendar API“ aktivieren, OAuth-Zugang vom Typ **Webanwendung** mit Weiterleitungs-Adresse `https://my.home-assistant.io/redirect/oauth`. Genaue Schritte: https://www.home-assistant.io/integrations/google/
+   Zielgruppe auf **„App veröffentlichen“** stellen – sonst läuft die Anmeldung nach 7 Tagen ab. Die Warnung „App nicht von Google überprüft“ ist bei eigenem Projekt normal.
+2. Home Assistant: Integration **„Google Kalender“** → Client-ID und Client-Secret eintragen → bei Google anmelden.
+   **Falle:** Landet die Weiterleitung auf einer Adresse, die nicht lädt, prüfe die Adresse in der Adresszeile (z. B. Port) – sie muss die sein, unter der du Home Assistant gerade im Browser offen hast.
+3. Auch hier kommen **alle** Google-Kalender – nicht benötigte wie bei Apple abschalten.
+
+## Person auf iCloud/Google umstellen (ohne YAML)
+Das Dashboard und „Termin eintragen“ benutzen `calendar.mama`, `calendar.papa` usw. Statt Dateien zu ändern, gibst du dem neuen Kalender einfach diesen Namen:
+1. Einstellungen → Geräte & Dienste → Reiter **Entitäten** → alten lokalen Kalender suchen (z. B. „Mama“) → Zahnrad:
+   Name `Mama (alt)`, Entitäts-ID `calendar.mama_alt`, **„Aktiviert“ aus** → „Aktualisieren“.
+2. Den iCloud-/Google-Kalender suchen → Zahnrad: Name `Mama`, Entitäts-ID `calendar.mama` → „Aktualisieren“.
+3. Bei beiden im Feld **„Kalenderfarbe“** die Dashboard-Farbe eintragen, damit auch die Monatsansicht passt:
+   Familie `#4FB3A9` · Mama `#F06292` · Papa `#5C9DFF` · Mia `#B388FF` · Leo `#FFB74D` · Essensplan `#81C784` · Ferien `#FFD54F` · Müll `#A1887F` · Geburtstage `#FF8A80`.
+
+Alte Termine bleiben im abgeschalteten Kalender erhalten – wieder einschalten genügt.
+
+## Schulferien
+Integration **„Externer Kalender“**, Kalendername `Schulferien` (→ `calendar.schulferien`), Kalender-URL für dein Bundesland, z. B. Berlin:
+`https://www.feiertage-deutschland.de/kalender-download/ics/schulferien-berlin.ics`
+Andere Bundesländer: https://www.feiertage-deutschland.de/kalender-download/ (Termine vorher mit deinem Bundesland vergleichen).
+
+## Müllabfuhr – zwei Wege
+Ziel ist ein Kalender mit der Entitäts-ID **`calendar.muell`** (umbenennen wie oben).
+
+**Weg 1: Kalender-Link oder -Datei deiner Gemeinde**
+- Gibt es einen **Link zum Abonnieren**: Integration „Externer Kalender“, Name `Müll`.
+- Gibt es nur eine **Datei zum Herunterladen** (.ics): Integration „Lokaler Kalender“ → Kalendername `Müll`, bei „Anfangsdatenbestand“ **„Eine iCalendar-Datei (.ics) hochladen“** wählen. Nachteil: Nach Ablauf (meist Jahresende) neue Datei holen.
+
+**Weg 2: Waste Collection Schedule (holt die Termine automatisch)**
+1. Marketplace → suchen nach „Waste Collection Schedule“ (in der Liste: „Hacs Waste Collection Schedule“) → Installieren → **Einrichten**.
+2. Land wählen, dann bei „Quelle“ deinen Abfallbetrieb (z. B. „Berliner Stadtreinigungsbetriebe (bsr_de)“), die abgefragten Angaben eintragen – was dein Anbieter braucht, steht in der im Fenster verlinkten Anleitung. Kalendertitel z. B. `Müllabfuhr`.
+3. Den neuen Kalender in `calendar.muell` umbenennen.
+
+Steht bei dir **„Unbekannter Müll (…)“**? Dann kennt das Modul eine Abfallart deines Anbieters noch nicht (bei der BSR z. B. „BM“ an Gewerbe-Adressen) – ist gemeldet.
+
+## Geburtstage – zwei Wege
+- **Mit Google (offizielle Integration):** Sie bringt den Kalender **„Geburtstage“** (aus deinen Google-Kontakten) mit – einfach aktivieren und in `calendar.geburtstage` umbenennen.
+- **Ohne Google:** „Lokaler Kalender“ → Name `Geburtstage` (→ `calendar.geburtstage`). Geburtstag als ganztägigen Termin eintragen und **jährlich wiederholen** lassen.
+
+## Ins Dashboard
+- **Neue `dashboard.yaml`** (wie in Teil 1 Schritt 6 einfügen): Ferien, Müll und Geburtstage sind schon drin – in der Termine-Liste, der Woche, dem Monat und als Zeilen links („Hausmüll morgen“, „Oma Erika in 10 Tagen“).
+- **Eigenes Dashboard angepasst?** Dann im Raw-Konfigurationseditor bei jedem `calendar.essensplan` darunter ergänzen:
+  ```yaml
+      - entity: calendar.schulferien
+        color: var(--primary-text-color)
+        accent_color: '#FFD54F'
+        label: mdi:beach
+      - entity: calendar.muell
+        color: var(--primary-text-color)
+        accent_color: '#A1887F'
+        label: mdi:trash-can
+      - entity: calendar.geburtstage
+        color: var(--primary-text-color)
+        accent_color: '#FF8A80'
+        label: mdi:cake-variant
+  ```
+  (das ist die Form der Termine-Listen; in der Woche heißt es `name:` + `color:`, im Monat nur `- calendar.muell` usw. – am einfachsten vergleichen mit `dashboard.yaml`).
+- **Einen der drei Kalender gar nicht eingerichtet?** Termine-Liste und Woche überspringen ihn einfach; nur die **Monatsansicht** zeigt dann „Termine konnten nicht abgerufen werden“ – dort die Zeile löschen.
+
 ## Weiter geht's
+- **Teil 5: Kinder-Modus** (PIN am Tablet, Eltern geben Einträge frei) – braucht etwas länger.
 - Ideen und Fragen gern in die Kommentare unter den Videos.
 
 ## Lizenz
