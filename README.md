@@ -223,6 +223,13 @@ Steht bei dir **„Unbekannter Müll (…)“**? Dann kennt das Modul eine Abfal
 - **Mit Google (offizielle Integration):** Sie bringt den Kalender **„Geburtstage“** (aus deinen Google-Kontakten) mit – einfach aktivieren und in `calendar.geburtstage` umbenennen.
 - **Ohne Google:** „Lokaler Kalender“ → Name `Geburtstage` (→ `calendar.geburtstage`). Geburtstag als ganztägigen Termin eintragen und **jährlich wiederholen** lassen.
 
+## Feiertage (nicht im Video – Wunsch aus den Kommentaren)
+Geht ganz ohne Link, Home Assistant bringt das mit:
+1. Einstellungen → Geräte & Dienste → Integration hinzufügen → **„Holiday“** (je nach Sprache auch „Feiertag“).
+2. Land **Deutschland**, dann bei **„Landesteil“** dein Bundesland wählen – sonst kommen nur die bundesweiten Feiertage.
+3. Den neuen Kalender in **`calendar.feiertage`** umbenennen (wie oben bei Mama/Papa), Kalenderfarbe z. B. `#90A4AE`.
+4. Er ist **nicht** in der `dashboard.yaml` – selbst ergänzen, siehe „Ins Dashboard“ (`calendar.feiertage`, Farbe `#90A4AE`, Symbol `mdi:flag-variant`).
+
 ## Ins Dashboard
 - **Neue `dashboard.yaml`** (wie in Teil 1 Schritt 6 einfügen): Ferien, Müll und Geburtstage sind schon drin – in der Termine-Liste, der Woche, dem Monat und als Zeilen links („Hausmüll morgen“, „Oma Erika in 10 Tagen“).
 - **Eigenes Dashboard angepasst?** Dann im Raw-Konfigurationseditor bei jedem `calendar.essensplan` darunter ergänzen:
@@ -239,6 +246,10 @@ Steht bei dir **„Unbekannter Müll (…)“**? Dann kennt das Modul eine Abfal
         color: var(--primary-text-color)
         accent_color: '#FF8A80'
         label: mdi:cake-variant
+      - entity: calendar.feiertage   # nur wenn eingerichtet (Feiertage)
+        color: var(--primary-text-color)
+        accent_color: '#90A4AE'
+        label: mdi:flag-variant
   ```
   (das ist die Form der Termine-Listen; in der Woche heißt es `name:` + `color:`, im Monat nur `- calendar.muell` usw. – am einfachsten vergleichen mit `dashboard.yaml`).
 - **Einen der drei Kalender gar nicht eingerichtet?** Termine-Liste und Woche überspringen ihn einfach; nur die **Monatsansicht** zeigt dann „Termine konnten nicht abgerufen werden“ – dort die Zeile löschen.
