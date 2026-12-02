@@ -225,9 +225,9 @@ Steht bei dir **„Unbekannter Müll (…)“**? Dann kennt das Modul eine Abfal
 
 ## Feiertage (nicht im Video – Wunsch aus den Kommentaren)
 Geht ganz ohne Link, Home Assistant bringt das mit:
-1. Einstellungen → Geräte & Dienste → Integration hinzufügen → **„Holiday“** (je nach Sprache auch „Feiertag“).
-2. Land **Deutschland**, dann bei **„Landesteil“** dein Bundesland wählen – sonst kommen nur die bundesweiten Feiertage.
-3. Den neuen Kalender in **`calendar.feiertage`** umbenennen (wie oben bei Mama/Papa), Kalenderfarbe z. B. `#90A4AE`.
+1. Einstellungen → Geräte & Dienste → Integration hinzufügen → **„Feiertag“** suchen (englisch „Holiday“).
+2. Land **Deutschland** (ist meist schon gewählt), im nächsten Schritt bei **„Landesteil“** dein Bundesland wählen – sonst fehlen die Feiertage deines Landes (in Bayern z. B. Heilige Drei Könige, Fronleichnam, Allerheiligen).
+3. Der neue Kalender heißt z. B. `calendar.deutschland_by` – in **`calendar.feiertage`** umbenennen (wie oben bei Mama/Papa), Kalenderfarbe z. B. `#90A4AE`.
 4. Er ist **nicht** in der `dashboard.yaml` – selbst ergänzen, siehe „Ins Dashboard“ (`calendar.feiertage`, Farbe `#90A4AE`, Symbol `mdi:flag-variant`).
 
 ## Ins Dashboard
