@@ -109,6 +109,19 @@ automation:
           - action: telegram_bot.answer_callback_query
             data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Unbekannte Liste.", show_alert: false }
           - stop: Unbekannte Liste
+      # Teil 5 (Kinder-Modus): abhaken nur, was die Person auch am Tablet direkt ändern darf
+      - variables:
+          person: "{{ (state_attr('sensor.familienplaner_rechte', 'telegram') or {}).get(trigger.event.data.user_id | string, '') }}"
+      - if: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'on') and
+             liste not in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(person, []) }}
+        then:
+          - action: telegram_bot.answer_callback_query
+            data:
+              callback_query_id: "{{ trigger.event.data.id }}"
+              message: "🙈 {{ 'Das ist nicht deine Liste.' if person else 'Dich kenne ich noch nicht – schreib /ich.' }}"
+              show_alert: true
+          - stop: Kinder-Modus
       - action: todo.get_items
         target: { entity_id: "{{ liste }}" }
         data: { status: [needs_action, completed] }
@@ -196,6 +209,32 @@ automation:
               message: "So geht's: /e Milch, Eier, Brot  (Komma trennt die Einträge)"
               reply_to_message_id: "{{ trigger.event.data.id }}"
           - stop: Nichts angegeben
+      # Teil 5 (Kinder-Modus): wer die Einkaufsliste nicht direkt ändern darf (Kinder, Unbekannte), fragt
+      - variables:
+          person: "{{ (state_attr('sensor.familienplaner_rechte', 'telegram') or {}).get(trigger.event.data.user_id | string, '') }}"
+          kind: >
+            {{ '' if not is_state('input_boolean.familienplaner_kindermodus', 'on')
+                     or 'todo.einkaufsliste' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(person, [])
+               else (person or trigger.event.data.from_first | default('Jemand')) }}
+      - if: "{{ kind != '' }}"
+        then:
+          - repeat:
+              for_each: "{{ neu }}"
+              sequence:
+                - action: script.familienplaner_anfrage_stellen
+                  data:
+                    typ: liste
+                    ziel: todo.einkaufsliste
+                    text: "🛒 {{ repeat.item }} → Einkaufsliste"
+                    von: "{{ kind }}"
+                    daten: { liste: Einkaufsliste, text: "{{ repeat.item }}" }
+          - action: telegram_bot.send_message
+            data:
+              chat_id: "{{ trigger.event.data.chat_id }}"
+              message: "📨 {{ kind }}, ich frage nach: {{ neu | join(', ') }}"
+              reply_to_message_id: "{{ trigger.event.data.id }}"
+              disable_notification: true
+          - stop: Zur Freigabe
       - repeat:
           for_each: "{{ neu }}"
           sequence:

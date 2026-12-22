@@ -11,7 +11,7 @@ Termine der ganzen Familie, Essensplan, Einkaufsliste und Aufgaben auf einem Wan
 |---|---|
 | `packages/familienplaner.yaml` | Eingabefelder und Abläufe („Termin speichern“, „Essen eintragen“) |
 | `themes/familienplaner.yaml` | Farbschema |
-| `dashboard.yaml` | das Dashboard (6 Seiten: Heute, Woche, Monat, Aufgaben, Essen, Eintragen; ab Teil 4 mit Ferien, Müll, Geburtstagen) |
+| `dashboard.yaml` | das Dashboard (Seiten: Heute, Woche, Monat, Aufgaben, Essen, Eintragen; ab Teil 4 mit Ferien, Müll, Geburtstagen; ab Teil 5 Seite „Anmelden“) |
 | `packages/familienplaner_tablet2.yaml` + `dashboard_tablet2.yaml` | nur für ein **zweites Tablet** (eigene Eingabefelder) |
 
 ## Schritt für Schritt
@@ -254,8 +254,77 @@ Geht ganz ohne Link, Home Assistant bringt das mit:
   (das ist die Form der Termine-Listen; in der Woche heißt es `name:` + `color:`, im Monat nur `- calendar.muell` usw. – am einfachsten vergleichen mit `dashboard.yaml`).
 - **Einen der drei Kalender gar nicht eingerichtet?** Termine-Liste und Woche überspringen ihn einfach; nur die **Monatsansicht** zeigt dann „Termine konnten nicht abgerufen werden“ – dort die Zeile löschen.
 
+# Teil 5: Kinder-Modus – jeder mit eigener PIN, Fremdes nur mit Freigabe
+
+Entstanden aus euren Kommentaren unter Teil 1 – danke! Jede Person meldet sich am Tablet mit ihrer **eigenen PIN** an. Die Regel: **Eigenes ändert jeder selbst – Fremdes nur mit Zustimmung.**
+
+| Was | direkt ändern darf | alle anderen |
+|---|---|---|
+| eigener Kalender, eigene Aufgaben | die Person selbst (auch Kinder) | Anfrage, freigeben kann nur der Besitzer – oder er meldet sich kurz selbst an |
+| Kalender und Aufgaben der Kinder | das Kind **und** die Eltern | Anfrage an Kind oder Eltern |
+| Gemeinsames: Familie, Essensplan, Einkaufsliste, Familien-To-dos | Eltern | Kinder fragen, Eltern geben frei |
+| niemand angemeldet | – | alles **anschauen**, nichts ändern |
+
+Anfragen landen auf einer **Warteliste** und werden am Tablet oder per **Telegram** (✅ / ❌) freigegeben – aber nur von dem, dem es gehört. Nach 3 Minuten ohne Eingabe meldet sich das Tablet von selbst ab.
+Eigene Termine **ändern oder löschen**: Seite „Anmelden“ → „Meine Termine“ (dort stehen nur die Kalender, die du direkt ändern darfst).
+
+Dazu: 3× falsche PIN → Tastenfeld 1 Minute gesperrt (mit Telegram-Hinweis). Der Kinder-Modus lässt sich von den Eltern jederzeit ausschalten.
+
+**Ehrlich gesagt:** Das ist ein Schutz gegen Quatsch am Familien-Tablet, kein Tresor. In Home Assistant kann man keine Rechte pro Liste oder Kalender vergeben (nur „Administrator“ ja/nein) – wer einen eigenen Home-Assistant-Zugang hat, kommt an alles heran. Darum: Kinder bekommen **keinen** eigenen Home-Assistant-Zugang, das Tablet nutzt den Tablet-Benutzer aus Teil 1 („Administrator“ aus).
+
+## Neue und geänderte Dateien
+| Datei | Was |
+|---|---|
+| `packages/familienplaner_kinder.yaml` | **neu** – PIN, Warteliste, Freigabe, Telegram-Knöpfe |
+| `dashboard.yaml` / `dashboard_tablet2.yaml` | neue Seite „Anmelden“; Listen und Kalender sind gesperrt, solange niemand angemeldet ist |
+| `packages/familienplaner_telegram.yaml` (Teil 2) | Kinder-Befehle `/e` gehen auf die Warteliste, Kinder haken nur eigene Aufgaben ab |
+| `packages/familienplaner_essensplan.yaml` (Teil 3) | „Übernehmen“ beim Foto-Essensplan nur durch Eltern |
+
+Ohne das neue Paket verhalten sich Dashboard und Pakete genau wie vorher.
+
+## Einrichten
+1. **PINs festlegen** – mit dem File editor die Datei `secrets.yaml` öffnen (liegt schon im Konfigurationsordner) und unten anfügen:
+   ```yaml
+   familienplaner_pins:
+     Mama: "1234"
+     Papa: "5678"
+     Mia: "1111"
+     Leo: "2222"
+   ```
+   Genau **4 Ziffern**, immer **in Anführungszeichen** (sonst wird aus `0123` die Zahl 83). Jede PIN nur einmal vergeben. Die Namen müssen genauso geschrieben sein wie im Familienplaner.
+   **Wichtig:** Zuerst diesen Eintrag, dann das Paket. Fehlt der Eintrag, meldet „Konfiguration prüfen“ den Fehler `Secret familienplaner_pins not defined` – dann nicht neu starten, sondern den Eintrag ergänzen.
+2. **Wer ist Eltern, wer Kind?** – in `packages/familienplaner_kinder.yaml` oben bei „Familienplaner Personen“:
+   ```yaml
+   eltern: "{{ {'Mama': 0, 'Papa': 0} }}"
+   kinder: "{{ {'Mia': 0, 'Leo': 0} }}"
+   ```
+   Die `0` ist die Telegram-Nummer (siehe Schritt 5). Ohne Telegram einfach `0` lassen.
+   Darunter steht `eltern_duerfen_kinder: "{{ true }}"` – Eltern schreiben direkt in Kalender und Aufgaben der Kinder. Mit `false` muss auch dafür das Kind zustimmen.
+3. **Dateien kopieren** – `familienplaner_kinder.yaml` in den Ordner `packages`. Wer Teil 2 und 3 nutzt: auch die neuen Fassungen von `familienplaner_telegram.yaml` und `familienplaner_essensplan.yaml` drüberkopieren.
+   Dann Einstellungen → Werkzeuge → YAML → „Konfiguration prüfen“ – erst wenn dort kein Fehler gemeldet wird, Home Assistant **neu starten**.
+4. **Dashboard** – die neue `dashboard.yaml` wie in Teil 1 Schritt 6 einfügen (zweites Tablet: `dashboard_tablet2.yaml`).
+   Danach ist der Kinder-Modus noch **aus**. Einschalten: Seite „Anmelden“ → rechts unter „Eltern“ den Schalter **Kinder-Modus** an (solange er aus ist, braucht das keine PIN). Ab dann ist das Tablet gesperrt; ausschalten geht nur noch nach Anmeldung mit einer Eltern-PIN.
+5. **Telegram (freiwillig, braucht Teil 2)** – jede Person schreibt dem Bot (oder in die Familiengruppe) `/ich`. Der Bot antwortet mit der eigenen Telegram-Nummer. Diese Nummer in Schritt 2 statt der `0` eintragen, dann Einstellungen → Werkzeuge → YAML → „Template-Entitäten“ antippen (lädt neu).
+   Ab dann: Anfragen kommen mit ✅/❌-Knöpfen in die Gruppe, dabei steht, wer freigeben darf. Tippt jemand anderes, sagt der Bot freundlich nein. Wer gar nicht eingetragen ist, darf nichts direkt ändern und nichts freigeben.
+6. **Tablet-Adresse ergänzen** – in Fully Kiosk die Startseite um `&hide_search&hide_assistant` erweitern:
+   `http://<deine-home-assistant-adresse>:8123/dashboard-familienplaner/heute?hide_sidebar&hide_search&hide_assistant`
+   Damit verschwinden oben Suche und Sprachassistent – sonst könnte man per Sprachbefehl an der Sperre vorbei Einträge anlegen.
+
+## Alle Wege, auf denen man etwas ändern kann – und was der Kinder-Modus daraus macht
+| Weg | ohne Anmeldung | angemeldet |
+|---|---|---|
+| Formular „Termin speichern“ / „Essen eintragen“ / „Auf eine Liste setzen“ | Hinweis „Bitte anmelden“ | eigenes direkt, sonst Warteliste |
+| Listen (Einkauf, To-dos, Aufgaben): hinzufügen, abhaken, umbenennen, löschen | nur anschauen | nur Listen, die man direkt ändern darf – die anderen nur anschauen |
+| Termine antippen (Termine-Liste, Monat) | Details ohne „Löschen“, Monat als Übersicht | genauso – ändern/löschen nur unter „Anmelden“ → „Meine Termine“ |
+| Sprachassistent / Suche oben | ausgeblendet (Schritt 6) | ausgeblendet |
+| Telegram `/e`, Abhaken, Foto übernehmen | – | wie am Tablet: eigenes direkt, sonst Warteliste bzw. nein |
+
+## Anpassen
+- **Mehr oder andere Personen:** Namen per Suchen & Ersetzen wie in Teil 1 – jetzt zusätzlich in `familienplaner_kinder.yaml` und `secrets.yaml`. Neue Person: in `secrets.yaml` eine PIN, in Schritt 2 bei Eltern oder Kinder eintragen; im Paket den Leo-Block bei „Familienplaner darf Aufgaben Leo“ und die Zeile `- Aufgaben Leo` kopieren; im Dashboard die Leo-Blöcke auf „Aufgaben“ und „Anmelden“ („Meine Termine“) kopieren.
+- **Andere Abmelde-Zeit:** im Paket bei `familienplaner_abmelden` → `duration: "00:03:00"`.
+- **Kinder-Modus ganz aus:** Schalter unter „Anmelden“ → „Eltern“. Dann ist alles frei wie vor Teil 5.
+
 ## Weiter geht's
-- **Teil 5: Kinder-Modus** (PIN am Tablet, Eltern geben Einträge frei) – braucht etwas länger.
 - Ideen und Fragen gern in die Kommentare unter den Videos.
 
 ## Lizenz

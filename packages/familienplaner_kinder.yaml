@@ -1,0 +1,801 @@
+# ==============================================================================
+# Familienplaner – Teil 5: Kinder-Modus (PIN pro Person + Freigabe)
+# Homelab für Normalos · github: siehe Videobeschreibung
+#
+# Was dieses Paket kann:
+#   - Am Tablet meldet sich jede Person mit ihrer eigenen 4-stelligen PIN an.
+#   - Ohne Anmeldung kann man alles ANSCHAUEN, aber nichts ändern.
+#   - Eigene Sachen (eigener Kalender, eigene Aufgaben) ändert jeder selbst.
+#   - Gemeinsame Sachen (Familie, Essensplan, Einkaufsliste, Familien-To-dos):
+#     Eltern direkt, Kinder fragen.
+#   - Sachen eines anderen: der andere meldet sich kurz mit SEINER PIN an –
+#     oder es geht als Anfrage auf die Warteliste, freigeben kann nur der Besitzer
+#     (bei Kindern auch die Eltern). Am Tablet oder per Telegram (✅ / ❌).
+#   - Nach 3 Minuten ohne Eingabe wird automatisch abgemeldet.
+#   - Telegram erkennt am Konto, wer schreibt (Befehl /ich zeigt die eigene Nummer).
+#   - 3× falsche PIN → Tastenfeld 1 Minute gesperrt (+ Hinweis per Telegram).
+#
+# Voraussetzung: Teil 1. Telegram (Teil 2) ist freiwillig.
+#
+# EINRICHTEN:
+#   1) PINs in die Datei secrets.yaml schreiben (siehe README, Abschnitt Teil 5):
+#        familienplaner_pins:
+#          Mama: "1234"
+#          ...
+#      Fehlt der Eintrag, meldet „Konfiguration prüfen“ einen Fehler – dann NICHT neu starten.
+#   2) Unten bei „Familienplaner Personen“ eintragen, wer Eltern und wer Kind ist,
+#      und (für Telegram) die Telegram-Nummer jeder Person. 0 = kein Telegram.
+#
+# EHRLICH: Das ist ein Schutz gegen Quatsch am Tablet, kein Tresor. Home Assistant
+# kennt keine Rechte pro Liste. Wer einen eigenen Home-Assistant-Zugang mit
+# Administrator-Rechten hat, kommt an alles heran. Kinder brauchen keinen.
+# ==============================================================================
+
+template:
+  - sensor:
+      - name: Familienplaner Personen
+        unique_id: familienplaner_personen
+        icon: mdi:account-group
+        state: "{{ (this.attributes.eltern | default({}) | count) + (this.attributes.kinder | default({}) | count) }}"
+        attributes:
+          # >>> HIER ANPASSEN – Name: Telegram-Nummer (0 = kein Telegram) <<<
+          # Namen müssen genauso heißen wie in secrets.yaml (familienplaner_pins).
+          eltern: "{{ {'Mama': 0, 'Papa': 0} }}"
+          kinder: "{{ {'Mia': 0, 'Leo': 0} }}"
+          # true = Eltern dürfen direkt in Kalender und Aufgaben der Kinder schreiben
+          # false = auch dafür muss das Kind zustimmen
+          eltern_duerfen_kinder: "{{ true }}"
+
+  # Wer darf was direkt ändern? (wird aus den Personen oben berechnet)
+  - sensor:
+      - name: Familienplaner Rechte
+        unique_id: familienplaner_rechte
+        icon: mdi:shield-key
+        state: "{{ (this.attributes.direkt | default({})) | count }}"
+        attributes:
+          gemeinsam: "{{ ['calendar.familie', 'calendar.essensplan', 'todo.einkaufsliste', 'todo.familien_to_dos'] }}"
+          # Name → alles, was diese Person direkt ändern darf
+          direkt: >
+            {% set el = (state_attr('sensor.familienplaner_personen', 'eltern') or {}).keys() | list %}
+            {% set ki = (state_attr('sensor.familienplaner_personen', 'kinder') or {}).keys() | list %}
+            {% set ek = state_attr('sensor.familienplaner_personen', 'eltern_duerfen_kinder') %}
+            {% set gem = ['calendar.familie', 'calendar.essensplan', 'todo.einkaufsliste', 'todo.familien_to_dos'] %}
+            {% set ns = namespace(d={}, l=[]) %}
+            {%- for p in el + ki %}
+              {%- set ns.l = ['calendar.' ~ p | slugify, 'todo.aufgaben_' ~ p | slugify] %}
+              {%- if p in el %}{% set ns.l = ns.l + gem %}
+                {%- if ek %}{% for k in ki %}{% set ns.l = ns.l + ['calendar.' ~ k | slugify, 'todo.aufgaben_' ~ k | slugify] %}{% endfor %}{% endif %}
+              {%- endif %}
+              {%- set ns.d = dict(ns.d, **{p: ns.l}) %}
+            {%- endfor %}
+            {{ ns.d }}
+          # Kalender/Liste → wer eine Anfrage dafür freigeben darf
+          freigeber: >
+            {% set el = (state_attr('sensor.familienplaner_personen', 'eltern') or {}).keys() | list %}
+            {% set ki = (state_attr('sensor.familienplaner_personen', 'kinder') or {}).keys() | list %}
+            {% set ek = state_attr('sensor.familienplaner_personen', 'eltern_duerfen_kinder') %}
+            {% set ns = namespace(d={}) %}
+            {%- for z in ['calendar.familie', 'calendar.essensplan', 'todo.einkaufsliste', 'todo.familien_to_dos'] %}{% set ns.d = dict(ns.d, **{z: el}) %}{% endfor %}
+            {%- for p in el + ki %}
+              {%- set f = [p] + (el if p in ki and ek else []) %}
+              {%- set ns.d = dict(ns.d, **{('calendar.' ~ p | slugify): f, ('todo.aufgaben_' ~ p | slugify): f}) %}
+            {%- endfor %}
+            {{ ns.d }}
+          # Telegram-Nummer → Name
+          telegram: >
+            {% set ns = namespace(d={}) %}
+            {%- for name, nr in ((state_attr('sensor.familienplaner_personen', 'eltern') or {}).items() | list) + ((state_attr('sensor.familienplaner_personen', 'kinder') or {}).items() | list) if nr | int(0) != 0 %}
+              {%- set ns.d = dict(ns.d, **{(nr | string): name}) %}
+            {%- endfor %}
+            {{ ns.d }}
+
+  # Darf die angemeldete Person diese Liste am Tablet ändern? (für das Dashboard)
+  - binary_sensor:
+      - name: Familienplaner darf Einkaufsliste
+        unique_id: familienplaner_darf_einkaufsliste
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.einkaufsliste' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+      - name: Familienplaner darf Familien-To-dos
+        unique_id: familienplaner_darf_familien_to_dos
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.familien_to_dos' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+      - name: Familienplaner darf Aufgaben Mama
+        unique_id: familienplaner_darf_aufgaben_mama
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.aufgaben_mama' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+      - name: Familienplaner darf Aufgaben Papa
+        unique_id: familienplaner_darf_aufgaben_papa
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.aufgaben_papa' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+      - name: Familienplaner darf Aufgaben Mia
+        unique_id: familienplaner_darf_aufgaben_mia
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.aufgaben_mia' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+      - name: Familienplaner darf Aufgaben Leo
+        unique_id: familienplaner_darf_aufgaben_leo
+        state: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'off') or
+             'todo.aufgaben_leo' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(states('input_text.familienplaner_angemeldet'), []) }}
+
+  # Warteliste: merkt sich offene Anfragen (übersteht auch einen Neustart)
+  - triggers:
+      - trigger: event
+        event_type: familienplaner_warteliste
+    sensor:
+      - name: Familienplaner Warteliste
+        unique_id: familienplaner_warteliste
+        icon: mdi:account-clock
+        # Zustand = Anzahl offener Anfragen (gleiche Rechnung wie unten)
+        state: >
+          {% set alt = this.attributes.anfragen | default([]) %}{% set a = trigger.event.data.aktion | default('') %}
+          {%- if a == 'neu' %}{{ (alt + [trigger.event.data.anfrage])[-20:] | count }}
+          {%- elif a == 'weg' %}{{ alt | rejectattr('id', 'eq', trigger.event.data.id | string) | list | count }}
+          {%- elif a == 'leeren' %}0
+          {%- else %}{{ alt | count }}{% endif %}
+        attributes:
+          anfragen: >
+            {% set alt = this.attributes.anfragen | default([]) %}{% set a = trigger.event.data.aktion | default('') %}
+            {%- if a == 'neu' %}{{ (alt + [trigger.event.data.anfrage])[-20:] }}
+            {%- elif a == 'weg' %}{{ alt | rejectattr('id', 'eq', trigger.event.data.id | string) | list }}
+            {%- elif a == 'leeren' %}{{ [] }}
+            {%- else %}{{ alt }}{% endif %}
+
+  # Listen zum Anschauen (für das gesperrte Tablet – dort gibt es nichts zum Antippen)
+  - triggers:
+      - trigger: state
+        entity_id: [todo.einkaufsliste, todo.familien_to_dos, todo.aufgaben_mama, todo.aufgaben_papa, todo.aufgaben_mia, todo.aufgaben_leo]
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+      # falls nur ein Eintrag umbenannt wurde (dann ändert sich die Anzahl nicht)
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - action: todo.get_items
+        target: { entity_id: [todo.einkaufsliste, todo.familien_to_dos, todo.aufgaben_mama, todo.aufgaben_papa, todo.aufgaben_mia, todo.aufgaben_leo] }
+        data: { status: needs_action }
+        response_variable: r
+    sensor:
+      - name: Familienplaner Listen
+        unique_id: familienplaner_listen
+        icon: mdi:format-list-checks
+        state: "{{ r.values() | map(attribute='items') | map('count') | sum }}"
+        attributes:
+          einkaufsliste: "{{ r['todo.einkaufsliste']['items'] | map(attribute='summary') | list }}"
+          familien_to_dos: "{{ r['todo.familien_to_dos']['items'] | map(attribute='summary') | list }}"
+          aufgaben_mama: "{{ r['todo.aufgaben_mama']['items'] | map(attribute='summary') | list }}"
+          aufgaben_papa: "{{ r['todo.aufgaben_papa']['items'] | map(attribute='summary') | list }}"
+          aufgaben_mia: "{{ r['todo.aufgaben_mia']['items'] | map(attribute='summary') | list }}"
+          aufgaben_leo: "{{ r['todo.aufgaben_leo']['items'] | map(attribute='summary') | list }}"
+
+input_text:
+  familienplaner_angemeldet:
+    name: Angemeldet
+    icon: mdi:account
+    max: 40
+  familienplaner_pin_eingabe:
+    name: PIN
+    icon: mdi:dialpad
+    max: 8
+    mode: password
+  familienplaner_wunsch_text:
+    name: Was?
+    icon: mdi:pencil
+    max: 80
+
+input_select:
+  familienplaner_modus:
+    name: Familienplaner – Modus
+    icon: mdi:shield-account
+    options:
+      - gesperrt
+      - kind
+      - eltern
+    # Nach einem Neustart ist das Tablet immer erst einmal gesperrt
+    initial: gesperrt
+  familienplaner_wunsch_liste:
+    name: Auf welche Liste?
+    icon: mdi:format-list-checks
+    options:
+      - Einkaufsliste
+      - Familien-To-dos
+      - Aufgaben Mama
+      - Aufgaben Papa
+      - Aufgaben Mia
+      - Aufgaben Leo
+
+input_boolean:
+  familienplaner_kindermodus:
+    name: Kinder-Modus
+    icon: mdi:human-child
+
+timer:
+  familienplaner_abmelden:
+    name: Automatisch abmelden in
+    icon: mdi:timer-lock-outline
+    duration: "00:03:00"
+  familienplaner_pin_sperre:
+    name: PIN-Sperre
+    icon: mdi:lock-clock
+    duration: "00:01:00"
+
+counter:
+  familienplaner_pin_fehler:
+    name: Falsche PIN
+    icon: mdi:alert
+    restore: false
+
+script:
+  # ---------------------------------------------------------------- Anmelden
+  familienplaner_pin_taste:
+    alias: Familienplaner – PIN-Taste
+    icon: mdi:dialpad
+    mode: queued
+    max: 10
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+      taste:
+        name: Taste
+        description: "0–9 oder loeschen"
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          pins: !secret familienplaner_pins
+          # „#“ vorne: sonst macht Home Assistant aus getippten Ziffern eine Zahl statt Text
+          neu: "#{{ (states('input_text.familienplaner_pin_eingabe') | replace('unknown', '') ~ (taste | string))[:4] }}"
+      - if: "{{ is_state('timer.familienplaner_pin_sperre', 'active') }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "🔒 Zu oft falsch – bitte eine Minute warten." }
+          - stop: Gesperrt
+      - if: "{{ taste | string == 'loeschen' }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.familienplaner_pin_eingabe }
+            data: { value: "" }
+          - stop: Gelöscht
+      - if: "{{ neu | length < 5 }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.familienplaner_pin_eingabe }
+            data: { value: "{{ neu[1:] }}" }
+          - stop: Weiter tippen
+      # 4 Ziffern: Feld sofort leeren, dann prüfen
+      - action: input_text.set_value
+        target: { entity_id: input_text.familienplaner_pin_eingabe }
+        data: { value: "" }
+      - variables:
+          person: >
+            {% set ns = namespace(p='') %}
+            {%- for name, pin in pins.items() if pin | string == neu[1:] %}{% set ns.p = name %}{% endfor %}
+            {{- ns.p }}
+          eltern: "{{ (state_attr('sensor.familienplaner_personen', 'eltern') or {}).keys() | list }}"
+      - if: "{{ person == '' }}"
+        then:
+          - action: counter.increment
+            target: { entity_id: counter.familienplaner_pin_fehler }
+          - if: "{{ states('counter.familienplaner_pin_fehler') | int >= 3 }}"
+            then:
+              - action: counter.reset
+                target: { entity_id: counter.familienplaner_pin_fehler }
+              - action: timer.start
+                target: { entity_id: timer.familienplaner_pin_sperre }
+              - action: input_text.set_value
+                target: { entity_id: "{{ status_feld }}" }
+                data: { value: "🔒 3× falsche PIN – das Tastenfeld ist eine Minute gesperrt." }
+              - if: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list | count > 0 }}"
+                then:
+                  - action: telegram_bot.send_message
+                    continue_on_error: true
+                    data:
+                      entity_id: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list }}"
+                      message: "⚠️ Am Familien-Tablet wurde 3× eine falsche PIN eingegeben."
+                      parse_mode: plain_text
+              - stop: Gesperrt
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "❌ Falsche PIN – bitte noch einmal." }
+          - stop: Falsche PIN
+      - action: counter.reset
+        target: { entity_id: counter.familienplaner_pin_fehler }
+      - action: input_text.set_value
+        target: { entity_id: input_text.familienplaner_angemeldet }
+        data: { value: "{{ person }}" }
+      - action: input_select.select_option
+        target: { entity_id: input_select.familienplaner_modus }
+        data: { option: "{{ 'eltern' if person in eltern else 'kind' }}" }
+      - action: timer.start
+        target: { entity_id: timer.familienplaner_abmelden }
+      - action: input_text.set_value
+        target: { entity_id: "{{ status_feld }}" }
+        data:
+          value: >
+            {{ '👋 Hallo ' ~ person ~ '! Deine und die gemeinsamen Sachen änderst du direkt. Für andere fragst du.' if person in eltern
+               else '👋 Hallo ' ~ person ~ '! Deinen Kalender und deine Aufgaben änderst du selbst – für alles andere fragst du.' }}
+
+  familienplaner_abmelden:
+    alias: Familienplaner – Abmelden
+    icon: mdi:logout
+    mode: restart
+    sequence:
+      - action: timer.cancel
+        target: { entity_id: timer.familienplaner_abmelden }
+      - action: input_text.set_value
+        target: { entity_id: [input_text.familienplaner_angemeldet, input_text.familienplaner_pin_eingabe] }
+        data: { value: "" }
+      - action: input_select.select_option
+        target: { entity_id: input_select.familienplaner_modus }
+        data:
+          option: "{{ 'gesperrt' if is_state('input_boolean.familienplaner_kindermodus', 'on') else 'eltern' }}"
+
+  # ---------------------------------------------- Knöpfe am Tablet (statt Teil 1)
+  familienplaner_termin_eintragen:
+    alias: Familienplaner – Termin speichern (mit Kinder-Modus)
+    icon: mdi:calendar-check
+    mode: single
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          t: "{{ 'familienplaner2' if tablet | default(1) | int == 2 else 'familienplaner' }}"
+          modus: "{{ states('input_select.familienplaner_modus') }}"
+          wer: "{{ states('input_text.familienplaner_angemeldet') }}"
+          frei: "{{ is_state('input_boolean.familienplaner_kindermodus', 'off') }}"
+          fuer: "{{ states('input_select.' ~ t ~ '_termin_kalender') }}"
+          ziel: "{{ 'calendar.' ~ fuer | slugify }}"
+      - if: "{{ modus == 'gesperrt' }}"
+        then:
+          - action: script.familienplaner_bitte_anmelden
+            data: { tablet: "{{ tablet | default(1) }}" }
+          - stop: Gesperrt
+      # eigener Kalender (Eltern: auch gemeinsame) → direkt
+      - if: "{{ frei or ziel in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(wer, []) }}"
+        then:
+          - action: "script.{{ t }}_termin_speichern"
+          - action: script.familienplaner_aktiv
+          - stop: Direkt eingetragen
+      # sonst: Anfrage auf die Warteliste
+      - delay: "00:00:00.700"
+      - variables:
+          titel: "{{ states('input_text.' ~ t ~ '_termin_titel') | trim }}"
+          datum: "{{ states('input_datetime.' ~ t ~ '_termin_datum') }}"
+          ganztags: "{{ is_state('input_boolean.' ~ t ~ '_termin_ganztaegig', 'on') }}"
+          von: "{{ states('input_datetime.' ~ t ~ '_termin_von')[:5] }}"
+          bis: >
+            {% set b = states('input_datetime.' ~ t ~ '_termin_bis')[:5] %}
+            {{ b if b > von else (today_at(von) + timedelta(hours=1)).strftime('%H:%M') }}
+          tage: "{{ ['Mo','Di','Mi','Do','Fr','Sa','So'] }}"
+      - if: "{{ titel in ['', 'unknown'] or datum in ['', 'unknown', 'unavailable'] }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "⚠️ Bitte Titel und Datum eingeben." }
+          - stop: Unvollständig
+      - action: script.familienplaner_anfrage_stellen
+        data:
+          tablet: "{{ tablet | default(1) }}"
+          typ: termin
+          ziel: "{{ ziel }}"
+          text: >-
+            🗓️ {{ titel }} – {{ tage[as_datetime(datum).weekday()] }}, {{ as_datetime(datum).strftime('%d.%m.') }}
+            {%- if not ganztags %} um {{ von }} Uhr{% endif %} ({{ fuer }})
+          daten:
+            fuer: "{{ fuer }}"
+            titel: "{{ titel }}"
+            ort: "{{ states('input_text.' ~ t ~ '_termin_ort') | trim }}"
+            datum: "{{ datum }}"
+            ganztags: "{{ ganztags }}"
+            von: "{{ von }}"
+            bis: "{{ bis }}"
+      - action: input_text.set_value
+        target: { entity_id: ["input_text.{{ t }}_termin_titel", "input_text.{{ t }}_termin_ort"] }
+        data: { value: "" }
+
+  familienplaner_essen_eintragen:
+    alias: Familienplaner – Essen eintragen (mit Kinder-Modus)
+    icon: mdi:pot-steam
+    mode: single
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          t: "{{ 'familienplaner2' if tablet | default(1) | int == 2 else 'familienplaner' }}"
+          modus: "{{ states('input_select.familienplaner_modus') }}"
+          wer: "{{ states('input_text.familienplaner_angemeldet') }}"
+          frei: "{{ is_state('input_boolean.familienplaner_kindermodus', 'off') }}"
+      - if: "{{ modus == 'gesperrt' }}"
+        then:
+          - action: script.familienplaner_bitte_anmelden
+            data: { tablet: "{{ tablet | default(1) }}" }
+          - stop: Gesperrt
+      - if: "{{ frei or 'calendar.essensplan' in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(wer, []) }}"
+        then:
+          - action: "script.{{ t }}_essen_speichern"
+          - action: script.familienplaner_aktiv
+          - stop: Direkt eingetragen
+      - delay: "00:00:00.700"
+      - variables:
+          gericht: "{{ states('input_text.' ~ t ~ '_essen_gericht') | trim }}"
+          datum: "{{ states('input_datetime.' ~ t ~ '_essen_datum') }}"
+          mahlzeit: "{{ states('input_select.' ~ t ~ '_essen_mahlzeit') }}"
+          tage: "{{ ['Mo','Di','Mi','Do','Fr','Sa','So'] }}"
+      - if: "{{ gericht in ['', 'unknown'] }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "⚠️ Bitte zuerst ein Gericht eingeben." }
+          - stop: Kein Gericht
+      - action: script.familienplaner_anfrage_stellen
+        data:
+          tablet: "{{ tablet | default(1) }}"
+          typ: essen
+          ziel: calendar.essensplan
+          text: "🍽️ {{ gericht }} – {{ tage[as_datetime(datum).weekday()] }}, {{ as_datetime(datum).strftime('%d.%m.') }} ({{ mahlzeit }})"
+          daten:
+            gericht: "{{ gericht }}"
+            datum: "{{ datum }}"
+            mahlzeit: "{{ mahlzeit }}"
+      - action: input_text.set_value
+        target: { entity_id: "input_text.{{ t }}_essen_gericht" }
+        data: { value: "" }
+
+  familienplaner_wunsch_eintragen:
+    alias: Familienplaner – Auf eine Liste setzen (mit Kinder-Modus)
+    icon: mdi:playlist-plus
+    mode: single
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          modus: "{{ states('input_select.familienplaner_modus') }}"
+          wer: "{{ states('input_text.familienplaner_angemeldet') }}"
+          frei: "{{ is_state('input_boolean.familienplaner_kindermodus', 'off') }}"
+      - if: "{{ modus == 'gesperrt' }}"
+        then:
+          - action: script.familienplaner_bitte_anmelden
+            data: { tablet: "{{ tablet | default(1) }}" }
+          - stop: Gesperrt
+      - delay: "00:00:00.700"
+      - variables:
+          text: "{{ states('input_text.familienplaner_wunsch_text') | trim }}"
+          liste: "{{ states('input_select.familienplaner_wunsch_liste') }}"
+          # „Familien-To-dos“ → todo.familien_to_dos, „Aufgaben Mia“ → todo.aufgaben_mia
+          ziel: "{{ 'todo.' ~ liste | slugify }}"
+      - if: "{{ text in ['', 'unknown'] }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "⚠️ Bitte zuerst eintippen, was auf die Liste soll." }
+          - stop: Leer
+      - action: input_text.set_value
+        target: { entity_id: input_text.familienplaner_wunsch_text }
+        data: { value: "" }
+      - if: "{{ frei or ziel in (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get(wer, []) }}"
+        then:
+          - action: todo.add_item
+            target: { entity_id: "{{ ziel }}" }
+            data: { item: "{{ text }}" }
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "✅ „{{ text }}“ steht auf der Liste {{ liste }}." }
+          - action: script.familienplaner_aktiv
+          - stop: Direkt eingetragen
+      - action: script.familienplaner_anfrage_stellen
+        data:
+          tablet: "{{ tablet | default(1) }}"
+          typ: liste
+          ziel: "{{ ziel }}"
+          text: "{{ '🛒' if liste == 'Einkaufsliste' else '📋' if liste.startswith('Aufgaben') else '🏠' }} {{ text }} → {{ liste }}"
+          daten:
+            liste: "{{ liste }}"
+            text: "{{ text }}"
+
+  familienplaner_bitte_anmelden:
+    alias: Familienplaner – Hinweis „Bitte anmelden“
+    mode: restart
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+      - action: input_text.set_value
+        target: { entity_id: "{{ status_feld }}" }
+        data: { value: "🔒 Bitte zuerst oben bei „Anmelden“ deine PIN eingeben." }
+
+  familienplaner_aktiv:
+    alias: Familienplaner – Abmelde-Uhr neu starten
+    mode: restart
+    sequence:
+      - if: "{{ is_state('input_boolean.familienplaner_kindermodus', 'on') and states('input_select.familienplaner_modus') != 'gesperrt' }}"
+        then:
+          - action: timer.start
+            target: { entity_id: timer.familienplaner_abmelden }
+
+  # ------------------------------------------------------------- Warteliste
+  familienplaner_anfrage_stellen:
+    alias: Familienplaner – Anfrage auf die Warteliste
+    icon: mdi:account-clock
+    mode: queued
+    max: 10
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+      typ: { name: Typ, description: "termin, essen oder liste" }
+      ziel: { name: Ziel, description: "Kalender oder Liste, z. B. calendar.papa – bestimmt, wer freigeben darf" }
+      text: { name: Text, description: "Kurzbeschreibung für die Eltern" }
+      daten: { name: Daten, description: "Alles, was zum Eintragen nötig ist" }
+      von: { name: Von, description: "Leer = angemeldete Person am Tablet" }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          wer: "{{ von | default(states('input_text.familienplaner_angemeldet'), true) | default('Jemand', true) }}"
+          # Buchstabe vorne, damit die Nummer ein Text bleibt
+          id: "{{ 'a' ~ ((now().timestamp() * 1000) | int) }}"
+          freigeber: >
+            {{ (state_attr('sensor.familienplaner_rechte', 'freigeber') or {}).get(ziel | default(''),
+               (state_attr('sensor.familienplaner_personen', 'eltern') or {}).keys() | list) }}
+          empfaenger: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list }}"
+      - event: familienplaner_warteliste
+        event_data:
+          aktion: neu
+          anfrage:
+            id: "{{ id }}"
+            typ: "{{ typ }}"
+            text: "{{ text }}"
+            von: "{{ wer }}"
+            ziel: "{{ ziel | default('') }}"
+            freigeber: "{{ freigeber }}"
+            zeit: "{{ now().strftime('%d.%m. %H:%M') }}"
+            daten: "{{ daten }}"
+      - action: input_text.set_value
+        target: { entity_id: "{{ status_feld }}" }
+        data:
+          value: "📨 Gefragt! Freigeben kann: {{ freigeber | join(' oder ') }}."
+      - action: script.familienplaner_aktiv
+      - if: "{{ empfaenger | count > 0 }}"
+        then:
+          - action: telegram_bot.send_message
+            continue_on_error: true
+            data:
+              entity_id: "{{ empfaenger }}"
+              parse_mode: plain_text
+              message: "📨 {{ wer }} möchte eintragen:\n{{ text }}\nFreigeben kann: {{ freigeber | join(' oder ') }}"
+              inline_keyboard:
+                - [["✅ Ja, eintragen", "/fpk ja {{ id }}"], ["❌ Nein", "/fpk nein {{ id }}"]]
+
+  familienplaner_anfrage_entscheiden:
+    alias: Familienplaner – Anfrage freigeben oder ablehnen
+    icon: mdi:check-decagram
+    mode: queued
+    max: 10
+    fields:
+      tablet: { name: Tablet, description: "1 = Haupt-Tablet, 2 = zweites Tablet (Teil 1, Abschnitt Zweites Tablet)", default: 1 }
+      id: { name: Anfrage, description: "Leer = die älteste offene Anfrage" }
+      ok: { name: "Freigeben?", description: "true = eintragen, false = ablehnen" }
+      von: { name: Entschieden von, description: "Leer = angemeldete Person am Tablet" }
+      am_tablet: { name: "Am Tablet entschieden?", description: "true = Rückmeldung am Tablet + kurzer Telegram-Hinweis", default: false }
+    sequence:
+      - variables:
+          status_feld: "{{ 'input_text.familienplaner2_status' if tablet | default(1) | int == 2 else 'input_text.familienplaner_status' }}"
+          offen: "{{ state_attr('sensor.familienplaner_warteliste', 'anfragen') or [] }}"
+          wer: "{{ von | default(states('input_text.familienplaner_angemeldet'), true) | default('', true) }}"
+          # ohne Angabe: die älteste Anfrage, die diese Person freigeben darf
+          a: >
+            {% set l = offen | selectattr('id', 'eq', id | string) | list if id | default('', true) != ''
+                       else offen | selectattr('freigeber', 'contains', wer) | list %}
+            {{ (l + [none]) | first }}
+          freigeben: "{{ ok | default(false) | bool }}"
+      - if: "{{ a is none }}"
+        then:
+          - variables:
+              ergebnis: { status: weg, text: "" }
+          - if: "{{ am_tablet | default(false) }}"
+            then:
+              - action: input_text.set_value
+                target: { entity_id: "{{ status_feld }}" }
+                data: { value: "ℹ️ Keine offene Anfrage." }
+          - stop: Nichts offen
+            response_variable: ergebnis
+      - if: "{{ wer not in a.freigeber | default([]) }}"
+        then:
+          - variables:
+              ergebnis: { status: verboten, text: "{{ a.text }}", wer: "{{ a.freigeber | default([]) | join(' oder ') }}" }
+          - if: "{{ am_tablet | default(false) }}"
+            then:
+              - action: input_text.set_value
+                target: { entity_id: "{{ status_feld }}" }
+                data: { value: "🙈 Das darf nur {{ a.freigeber | default([]) | join(' oder ') }} freigeben." }
+          - stop: Nicht erlaubt
+            response_variable: ergebnis
+      - if: "{{ freigeben }}"
+        then:
+          - choose:
+              - conditions: "{{ a.typ == 'termin' }}"
+                sequence:
+                  - variables:
+                      kalender: "{{ a.ziel | default('calendar.' ~ a.daten.fuer | slugify, true) }}"
+                  - if: "{{ a.daten.ganztags | bool }}"
+                    then:
+                      - action: calendar.create_event
+                        target: { entity_id: "{{ kalender }}" }
+                        data:
+                          summary: "{{ a.daten.titel }}"
+                          start_date: "{{ a.daten.datum }}"
+                          end_date: "{{ (as_datetime(a.daten.datum) + timedelta(days=1)).date() }}"
+                          location: "{{ a.daten.ort }}"
+                    else:
+                      - action: calendar.create_event
+                        target: { entity_id: "{{ kalender }}" }
+                        data:
+                          summary: "{{ a.daten.titel }}"
+                          start_date_time: "{{ a.daten.datum }} {{ a.daten.von }}:00"
+                          end_date_time: "{{ a.daten.datum }} {{ a.daten.bis }}:00"
+                          location: "{{ a.daten.ort }}"
+              - conditions: "{{ a.typ == 'essen' }}"
+                sequence:
+                  - action: calendar.create_event
+                    target: { entity_id: calendar.essensplan }
+                    data:
+                      summary: >
+                        {{ a.daten.gericht if a.daten.mahlzeit == 'Abendessen' else a.daten.mahlzeit ~ ': ' ~ a.daten.gericht }}
+                      start_date: "{{ a.daten.datum }}"
+                      end_date: "{{ (as_datetime(a.daten.datum) + timedelta(days=1)).date() }}"
+              - conditions: "{{ a.typ == 'liste' }}"
+                sequence:
+                  - action: todo.add_item
+                    target: { entity_id: "{{ a.ziel | default('todo.' ~ a.daten.liste | slugify, true) }}" }
+                    data: { item: "{{ a.daten.text }}" }
+      - event: familienplaner_warteliste
+        event_data: { aktion: weg, id: "{{ a.id }}" }
+      - variables:
+          ergebnis:
+            status: "{{ 'ja' if freigeben else 'nein' }}"
+            text: "{{ a.text }}"
+            von: "{{ a.von }}"
+            wer: "{{ wer }}"
+      - if: "{{ am_tablet | default(false) }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: "{{ status_feld }}" }
+            data: { value: "{{ '✅ Eingetragen: ' if freigeben else '❌ Abgelehnt: ' }}{{ a.text }}" }
+          - action: script.familienplaner_aktiv
+          # Telegram kurz Bescheid geben, damit niemand mehr auf die alten Knöpfe tippt
+          - if: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list | count > 0 }}"
+            then:
+              - action: telegram_bot.send_message
+                continue_on_error: true
+                data:
+                  entity_id: "{{ integration_entities('telegram_bot') | select('match', 'notify\\.') | list }}"
+                  parse_mode: plain_text
+                  disable_notification: true
+                  message: "{{ '✅' if freigeben else '❌' }} {{ wer }} hat am Tablet {{ 'freigegeben' if freigeben else 'abgelehnt' }}: {{ a.text }}"
+      - stop: Erledigt
+        response_variable: ergebnis
+
+automation:
+  - id: familienplaner_kinder_abmelden_nach_zeit
+    alias: Familienplaner – Nach 3 Minuten automatisch abmelden
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data: { entity_id: timer.familienplaner_abmelden }
+    actions:
+      - action: script.familienplaner_abmelden
+
+  - id: familienplaner_kinder_modus_umschalten
+    alias: Familienplaner – Kinder-Modus an/aus
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.familienplaner_kindermodus
+      - trigger: homeassistant
+        event: start
+    actions:
+      # an → sofort sperren · aus → alles frei, keine PIN nötig
+      - action: script.familienplaner_abmelden
+      # Frische Installation: leeres Textfeld zeigt sonst „unknown“
+      - if: "{{ states('input_text.familienplaner_wunsch_text') in ['unknown', 'unavailable'] }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.familienplaner_wunsch_text }
+            data: { value: "" }
+
+  - id: familienplaner_kinder_aktiv_halten
+    alias: Familienplaner – Eltern beim Abhaken nicht abmelden
+    description: Solange jemand angemeldet ist und an den Listen arbeitet, läuft die 3-Minuten-Uhr neu an.
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: [todo.einkaufsliste, todo.familien_to_dos, todo.aufgaben_mama, todo.aufgaben_papa, todo.aufgaben_mia, todo.aufgaben_leo]
+    conditions:
+      - condition: state
+        entity_id: timer.familienplaner_abmelden
+        state: active
+    actions:
+      - action: script.familienplaner_aktiv
+
+  - id: familienplaner_kinder_telegram_freigabe
+    alias: Familienplaner – Freigabe per Telegram (✅/❌)
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: event
+        event_type: telegram_callback
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.command in ['/fpk', '/fpkx'] }}"
+    actions:
+      - variables:
+          wer: "{{ (state_attr('sensor.familienplaner_rechte', 'telegram') or {}).get(trigger.event.data.user_id | string, '') }}"
+          wahl: "{{ trigger.event.data.args[0] | default('') }}"
+          aid: "{{ trigger.event.data.args[1] | default('') }}"
+      - if: "{{ trigger.event.data.command == '/fpkx' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Schon erledigt.", show_alert: false }
+          - stop: Schon erledigt
+      - if: "{{ wer == '' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data:
+              callback_query_id: "{{ trigger.event.data.id }}"
+              message: "🙈 Dich kenne ich noch nicht – schreib /ich und lass deine Nummer eintragen."
+              show_alert: true
+          - stop: Unbekannt
+      - action: script.familienplaner_anfrage_entscheiden
+        data: { id: "{{ aid }}", ok: "{{ wahl == 'ja' }}", von: "{{ wer }}" }
+        response_variable: erg
+      - if: "{{ erg.status == 'verboten' }}"
+        then:
+          - action: telegram_bot.answer_callback_query
+            data:
+              callback_query_id: "{{ trigger.event.data.id }}"
+              message: "🙈 Das darf nur {{ erg.wer }} freigeben."
+              show_alert: true
+          - stop: Nicht erlaubt
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: "{{ trigger.event.data.id }}"
+          message: "{{ {'ja': '✅ Eingetragen', 'nein': '❌ Abgelehnt'}.get(erg.status, 'Schon erledigt') }}"
+          show_alert: false
+      - action: telegram_bot.edit_replymarkup
+        continue_on_error: true
+        data:
+          message_id: "{{ trigger.event.data.message.message_id }}"
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          inline_keyboard: >
+            {{ [[[{'ja': '✅ Eingetragen von ' ~ wer, 'nein': '❌ Abgelehnt von ' ~ wer}.get(erg.status, 'ℹ️ Schon erledigt'), '/fpkx']]] | to_json }}
+
+  - id: familienplaner_kinder_telegram_ich
+    alias: Familienplaner – Telegram /ich (eigene Nummer anzeigen)
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: telegram_command
+      # Kopierter Befehl kommt oft als normaler Text an
+      - trigger: event
+        event_type: telegram_text
+    conditions:
+      # In Gruppen hängt Telegram oft @NameDesBots an den Befehl
+      - condition: template
+        value_template: >
+          {% set w = trigger.event.data.command if trigger.event.event_type == 'telegram_command'
+                     else ((trigger.event.data.text | default('') | string).split() + [''])[0] %}
+          {{ (w | default('') | string).split('@')[0] | lower == '/ich' }}
+    actions:
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ trigger.event.data.chat_id }}"
+          reply_to_message_id: "{{ trigger.event.data.id }}"
+          parse_mode: plain_text
+          message: "{{ trigger.event.data.from_first | default('Du') }}, deine Telegram-Nummer ist: {{ trigger.event.data.user_id }}"

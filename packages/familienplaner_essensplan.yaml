@@ -144,6 +144,14 @@ automation:
           - action: telegram_bot.answer_callback_query
             data: { callback_query_id: "{{ trigger.event.data.id }}", message: "Schon erledigt.", show_alert: false }
           - stop: Schon erledigt
+      # Teil 5 (Kinder-Modus): übernehmen dürfen nur die Eltern
+      - if: >
+          {{ is_state('input_boolean.familienplaner_kindermodus', 'on') and 'calendar.essensplan' not in
+             (state_attr('sensor.familienplaner_rechte', 'direkt') or {}).get((state_attr('sensor.familienplaner_rechte', 'telegram') or {}).get(trigger.event.data.user_id | string, ''), []) }}
+        then:
+          - action: telegram_bot.answer_callback_query
+            data: { callback_query_id: "{{ trigger.event.data.id }}", message: "🙈 Das dürfen nur Mama oder Papa.", show_alert: true }
+          - stop: Kinder-Modus
       - action: telegram_bot.answer_callback_query
         data:
           callback_query_id: "{{ trigger.event.data.id }}"
